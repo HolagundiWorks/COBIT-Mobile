@@ -1,6 +1,6 @@
 # Design standard
 
-The Android screens of COBIT are Material 3 in the colours of IBM's Carbon. The PC page is Carbon throughout. The same numbers hold in ARLU, ACAL, ARTO and COBIT. The rules for every app are the [UI and UX guidelines](https://github.com/HolagundiWorks/Esti-Desktop/blob/main/docs/design/ui-ux-guidelines.md).
+The Android screens of COBIT are Material 3 in the colours of IBM's Carbon. The PC page is Carbon throughout. The same numbers hold in ARLU, ACAL, ARTO and COBIT. The rules for every app are the [UI and UX guidelines](https://github.com/HolagundiWorks/ARTO-Desktop/blob/main/docs/design/ui-ux-guidelines.md).
 
 | Part | Size |
 | --- | --- |
