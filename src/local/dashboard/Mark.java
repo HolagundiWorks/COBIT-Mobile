@@ -10,14 +10,24 @@ final class Mark {
     /** Only in a correction copy: empty while it is as in the original. */ String change="";
     /** The original of a changed one. */ String[] was; Seal wasSeal;
 
-    Mark copy() { Mark copy=new Mark(); copy.seal=seal; copy.change=change; copy.was=was==null?null:was.clone(); copy.wasSeal=wasSeal; return copy; }
+    /** The phone its figures were entered on, by app, model and fingerprint; empty if that was not recorded. */ String by="";
+    /** Tells which phone this is. The app sets it when it opens. */ static java.util.function.Supplier<String> here=()->"";
+    private static final java.util.regex.Pattern PHONE=java.util.regex.Pattern.compile("(?:ARTO|COBIT) (?:[A-Za-z0-9 _.()+-]{1,14} )?([0-9A-F]{4}(?: [0-9A-F]{4}){3})");
+    /** The fingerprint of the phone it was taken on; empty if that is not known. */
+    String phone() { if(seal!=null) return seal.phone(); java.util.regex.Matcher known=PHONE.matcher(by); return known.matches()?known.group(1):""; }
+    /** As new, on this phone. */
+    static Mark fresh(Seal seal) { Mark mark=new Mark(); mark.seal=seal; mark.by=here.get(); return mark; }
+    /** For a copy of the measurement: where and on what it was taken, and none of its changes. */
+    Mark plain() { Mark copy=new Mark(); copy.seal=seal; copy.by=by; return copy; }
+
+    Mark copy() { Mark copy=new Mark(); copy.seal=seal; copy.by=by; copy.change=change; copy.was=was==null?null:was.clone(); copy.wasSeal=wasSeal; return copy; }
     /** Taken out in a correction copy; it stays on show and counts for nothing. */
     boolean gone() { return change.equals(GONE); }
     static boolean sizes(String[] one,String[] other) { for(int i=1;i<5;i++) if(!one[i].equals(other[i])) return false; return true; }
 
     /** Follows an edit. The description may change freely; changed figures lose their seal, and in a correction copy can have a new one. */
     void edit(String[] from,String[] to,boolean correction,Seal fresh) {
-        boolean same=sizes(from,to);
+        boolean same=sizes(from,to); if(!same) by=here.get();
         if(!correction) { if(!same) seal=null; return; }
         if(change.isEmpty() && !java.util.Arrays.equals(from,to)) { was=from.clone(); wasSeal=seal; change=CHANGED; }
         if(!same) seal=fresh;
@@ -28,7 +38,7 @@ final class Mark {
     void back() { change=""; was=null; wasSeal=null; }
 
     void write(org.json.JSONObject row) throws org.json.JSONException {
-        if(seal!=null) row.put("seal",seal.text()); if(!change.isEmpty()) row.put("change",change);
+        if(seal!=null) row.put("seal",seal.text()); if(!by.isEmpty()) row.put("by",by); if(!change.isEmpty()) row.put("change",change);
         if(was!=null) row.put("was",new org.json.JSONArray(java.util.Arrays.asList(was))); if(wasSeal!=null) row.put("wasSeal",wasSeal.text());
     }
     /** A seal that does not fit its figures is left out; `broken` counts them. */
@@ -36,6 +46,7 @@ final class Mark {
         Mark mark=new Mark(); mark.change=row.optString("change"); if(!mark.change.matches("|"+CHANGED+"|"+ADDED+"|"+GONE)) throw new org.json.JSONException("Change");
         org.json.JSONArray was=row.optJSONArray("was"); if(was!=null) { mark.was=new String[5]; for(int i=0;i<5;i++) { mark.was[i]=was.getString(i); if(mark.was[i].length()>300) throw new org.json.JSONException("Was"); if(i>1 && !mark.was[i].isEmpty()) new java.math.BigDecimal(mark.was[i]); } }
         if(mark.change.equals(CHANGED)!=(mark.was!=null)) throw new org.json.JSONException("Was");
+        mark.by=row.optString("by"); if(!PHONE.matcher(mark.by).matches()) mark.by="";
         mark.seal=held(row.optString("seal"),item,cells,broken); if(mark.was!=null) mark.wasSeal=held(row.optString("wasSeal"),item,mark.was,broken);
         return mark;
     }

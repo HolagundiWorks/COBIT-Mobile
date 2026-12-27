@@ -39,13 +39,15 @@ final class Contract {
     /** Off the value, in percent; null for none. */
     BigDecimal discount;
     /** The project code, the same in every version; see SiteBill. */ String code="";
-    String type="civil",status="draft",date="",clientId="",from="";
+    String type="civil",status="draft",date="",clientId="",from="",/** The project it is filed under; empty for none, null until it is looked up. */ project="";
     final Map<String,String> fields=new LinkedHashMap<>();
     final List<Line> lines=new ArrayList<>(); final List<Material> materials=new ArrayList<>(); final List<Clause> clauses=new ArrayList<>();
 
     Contract(String id,String family,int version,long created) { this.id=id; this.family=family; this.version=version; this.created=created; for(String[] field:FIELDS) fields.put(field[0],""); }
+    /** An agreement of COBIT on the PC, which is changed only there. */
+    boolean office() { return family.startsWith(Office.MARK); }
     String get(String field) { return fields.getOrDefault(field,""); }
-    String label() { return ("Contract "+get("number")).trim()+" v"+version; }
+    String label() { return ("Agreement "+get("number")).trim()+" v"+version; }
     String title() { return get("work").isEmpty()?label():get("work"); }
     boolean locked() { return status.equals("final"); }
     Line line(String key) { for(Line line:lines) if(line.item.key.equals(key)) return line; return null; }
@@ -73,7 +75,7 @@ final class Contract {
     }
     /** Copies all of `from` but its status, which starts as a draft. */
     void take(Contract from) {
-        type=from.type; code=from.code; discount=from.discount; date=from.date; clientId=from.clientId; this.from=from.from; fields.putAll(from.fields);
+        type=from.type; code=from.code; project=from.project; discount=from.discount; date=from.date; clientId=from.clientId; this.from=from.from; fields.putAll(from.fields);
         lines.clear(); for(Line line:from.lines) lines.add(new Line(line.item.copy(),line.quantity));
         materials.clear(); for(Material one:from.materials) materials.add(new Material(one.id,one.name,one.grade,one.byClient));
         clauses.clear(); for(Clause one:from.clauses) clauses.add(new Clause(one.id,one.title,one.text));

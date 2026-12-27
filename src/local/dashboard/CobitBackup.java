@@ -16,9 +16,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/** All of COBIT in one file: the contractor's details, logo and terms, the clients, bills, estimates, contracts, item lists and material lists. */
+/** All of COBIT in one file: the contractor's details, logo and terms, the clients, projects, bills, estimates, contracts, item lists and material lists. */
 final class CobitBackup {
-    final JSONObject documents; final String made; int bills,estimates,lists,contracts,clients,sheets,damaged; boolean company;
+    final JSONObject documents; final String made; int bills,estimates,lists,contracts,clients,sheets,projects,damaged; boolean company;
 
     /** Reads such a file. Throws if it is something else. */
     CobitBackup(String text) throws IOException {
@@ -35,6 +35,7 @@ final class CobitBackup {
                     case "contract": contracts++; break;
                     case "client": clients++; break;
                     case "material list": sheets++; break;
+                    case "project": projects++; break;
                     case "company": company=true; break;
                     case "setting": break;
                     case "": throw new IOException("Not a backup");
@@ -44,7 +45,7 @@ final class CobitBackup {
         } catch(JSONException error) { throw new IOException(error); }
     }
 
-    String contents() { return count(bills,"bill")+", "+count(estimates,"estimate")+", "+count(contracts,"contract")+", "+count(clients,"client")+", "+count(lists,"item list")+", "+count(sheets,"material list")+(company?" and the contractor's details":"")+(damaged>0?" ("+damaged+" more cannot be opened: damaged)":""); }
+    String contents() { return count(projects,"project")+", "+count(bills,"bill")+", "+count(estimates,"estimate")+", "+count(contracts,"agreement")+", "+count(clients,"client")+", "+count(lists,"rate list")+", "+count(sheets,"material list")+(company?" and the contractor's details":"")+(damaged>0?" ("+damaged+" more cannot be opened: damaged)":""); }
     private static String count(int count,String one) { return count+" "+one+(count==1?"":"s"); }
 
     static String name() { return "COBIT backup "+LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss",Locale.ENGLISH))+".json"; }

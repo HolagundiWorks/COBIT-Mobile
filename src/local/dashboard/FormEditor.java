@@ -54,5 +54,17 @@ final class FormEditor {
         keyboard.follow();
     }
 
+    /** The same details, only read. `edit` opens them for writing; without it they are only read. */
+    static void read(Activity activity,String title,String[] names,String[] values,Runnable edit) {
+        LinearLayout body=new LinearLayout(activity); body.setOrientation(LinearLayout.VERTICAL);
+        for(int i=0;i<names.length;i++) {
+            LinearLayout line=new LinearLayout(activity); line.setOrientation(LinearLayout.VERTICAL); line.setPadding(0,dp(activity,8),0,dp(activity,8)); boolean none=values[i]==null || values[i].isEmpty();
+            line.addView(Popup.text(activity,names[i],Type.CAPTION,Md.ON_SURFACE_VARIANT)); android.widget.TextView value=Popup.text(activity,none?"Not filled in":values[i],none?Type.BODY:Type.TITLE,none?Md.OUTLINE:Md.ON_SURFACE); value.setPadding(0,dp(activity,4),0,0); line.addView(value); body.addView(line,new LinearLayout.LayoutParams(-1,-2));
+            View rule=new View(activity); rule.setBackgroundColor(Md.OUTLINE_VARIANT); body.addView(rule,new LinearLayout.LayoutParams(-1,dp(activity,1)));
+        }
+        android.widget.ScrollView whole=new android.widget.ScrollView(activity); whole.setVerticalScrollBarEnabled(false); whole.addView(body);
+        if(edit==null) Popup.page(activity,title,whole,Popup.close("Close")); else Popup.page(activity,title,whole,Popup.close("Close"),Popup.run("Edit",Popup.PLAIN,edit));
+    }
+
     private static int dp(Activity activity,float value) { return Math.round(value*activity.getResources().getDisplayMetrics().density); }
 }

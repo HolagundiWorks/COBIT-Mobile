@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 final class ContractPages {
     private final CobitView view;
     private final CobitStore store;
+    private static final String THERE="This agreement comes from COBIT on the PC, and is changed there.";
     /** The contract on show, and its level. */
     String open; int level;
 
@@ -23,7 +24,7 @@ final class ContractPages {
     /** The latest version of each. */
     void list(LinearLayout body) {
         List<Contract> contracts=store.contracts(); String family="";
-        if(contracts.isEmpty()) body.addView(Popup.empty(view.activity,"ic_contract","No contracts yet","Choose a type, and the usual materials and terms are filled in for you to edit."));
+        if(contracts.isEmpty()) body.addView(Popup.empty(view.activity,"ic_contract","No agreements yet","Choose a type, and the usual materials and terms are filled in for you to edit."));
         for(Contract one:contracts) {
             if(one.family.equals(family)) continue;
             family=one.family;
@@ -32,14 +33,14 @@ final class ContractPages {
     }
     private static String about(Contract one) { return one.label()+"  ·  "+one.code+"  ·  "+Contract.type(one.type)[1]+"  ·  "+BillPdf.day(one.date)+(one.get("client").isEmpty()?"":"  ·  "+one.get("client")); }
 
-    /** Asks for the type and makes one, from an estimate if its id is given. */
-    void make(String estimate) {
+    /** Asks for the type and makes one, from an estimate or in a project if its id is given. */
+    void make(String estimate,String project) {
         String[] names=new String[Contract.TYPES.length]; Runnable[] actions=new Runnable[names.length];
         for(int i=0;i<names.length;i++) {
             String[] type=Contract.TYPES[i]; names[i]=type[1];
-            actions[i]=()->{ String id=store.addContract(type[0],estimate).id; level=0; view.showContract(id); if(estimate.isEmpty()) work(); else Md.toast(view,"Made from the estimate, which stays as it is"); };
+            actions[i]=()->{ String id=store.addContract(type[0],estimate,project).id; level=0; view.showContract(id); if(estimate.isEmpty()) work(); else Md.toast(view,"Made from the estimate, which stays as it is"); };
         }
-        view.menu("Type of contract",names,actions);
+        view.menu("Type of agreement",names,actions);
     }
 
     /** False if none is open. */
@@ -54,22 +55,23 @@ final class ContractPages {
             for(int i=0;i<names.length;i++) { Contract one=versions.get(i); names[i]="Version "+one.version+"  ·  "+Cobit.status(one.status)[1]; actions[i]=()->{ open=one.id; view.refresh(); }; }
             view.menu("Versions",names,actions);
         }),new LayoutParams(-2,view.dp(Md.TOUCH)));
-        strip.addView(view.action("New version",Md.PRIMARY,()->next(contract)),new LayoutParams(-2,view.dp(Md.TOUCH))); strip.addView(new View(view.activity),new LayoutParams(0,1,1));
-        view.stamp(strip,contract.status,()->view.status(to->store.setContractStatus(contract.id,to)));
+        if(contract.office()) strip.addView(view.action("New bill",Md.PRIMARY,()->view.officeBill(contract)),new LayoutParams(-2,view.dp(Md.TOUCH)));
+        else strip.addView(view.action("New version",Md.PRIMARY,()->next(contract)),new LayoutParams(-2,view.dp(Md.TOUCH))); strip.addView(new View(view.activity),new LayoutParams(0,1,1));
+        view.stamp(strip,contract.status,()->{ if(contract.office()) Md.toast(view,THERE); else view.status(to->store.setContractStatus(contract.id,to)); });
         header.addView(view.icon("ic_share","Share PDF",Md.PRIMARY,()->{ Contract now=store.contract(contract.id); if(now!=null) view.send(BillPdf.fileName(now),BillPdf.of(now,store)); }),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
-        header.addView(view.icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->view.menu(contract.title(),new String[]{"Edit client","Edit work","Make a material list","Send rate list to the site","Delete this version"},()->locked(contract,this::client),()->locked(contract,this::work),()->view.materials().make(contract),()->rateList(contract.id),
-            ()->Popup.confirm(view.activity,"Delete "+contract.label()+"?","Other versions stay. It cannot be brought back.","Keep","Delete",()->{ open=null; store.deleteContract(contract.id); }))),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
+        header.addView(view.icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->view.menu(contract.title(),new String[]{"Edit client","Edit work",view.projects().name(contract.project).isEmpty()?"Put in a project":"Project: "+view.projects().name(contract.project),"Make a material list","Send rate list to the site","Delete this version"},()->locked(contract,this::client),()->locked(contract,this::work),()->project(contract),()->view.materials().make(contract,""),()->rateList(contract.id),
+            ()->Popup.confirm(view.activity,"Delete "+contract.label()+"?",contract.office()?"COBIT on the PC keeps it. Without any version here, it is not kept up to date any more.":"Other versions stay. It cannot be brought back.","Keep","Delete",()->{ open=null; store.deleteContract(contract.id); }))),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
 
         String[] names=new String[Contract.LEVELS.length]; for(int i=0;i<names.length;i++) names[i]=Contract.LEVELS[i];
         view.addView(Popup.tabs(view.activity,names,level,at->{ level=at; view.refresh(); }),new LayoutParams(-1,view.dp(Md.TOUCH)));
         LinearLayout levels=view.strip();
         if(!contract.locked()) {
-            if(level==0) { levels.addView(view.action("Choose client",Md.PRIMARY,this::pick),new LayoutParams(-2,-1)); }
+            if(level==0) { boolean on=view.editing(); if(on) levels.addView(view.action("Choose client",Md.PRIMARY,this::pick),new LayoutParams(-2,-1)); levels.addView(view.action(on?"Done":"Edit",Md.PRIMARY,()->view.editing(!on)),new LayoutParams(-2,-1)); }
             if(level==1) { levels.addView(view.action("Discount",Md.PRIMARY,()->{ Contract now=store.contract(open); if(now==null) return; Cobit.Total total=now.total();
                 DiscountEditor.show(view.activity,total==null?BigDecimal.ZERO:total.gross,now.discount,typed->edit(c->c.discount=Cobit.percent(typed))); }),new LayoutParams(-2,-1)); levels.addView(view.action("Take rates",Md.PRIMARY,this::take),new LayoutParams(-2,-1)); levels.addView(view.action("Add item",Md.PRIMARY,()->line(contract.lines.size()+1,null)),new LayoutParams(-2,-1)); }
             if(level==2) levels.addView(view.action("Add material",Md.PRIMARY,()->material(null)),new LayoutParams(-2,-1));
             if(level==3) levels.addView(view.action("Add clause",Md.PRIMARY,()->clause(contract.clauses.size()+1,null)),new LayoutParams(-2,-1));
-        } else { TextView note=view.label("Finalised. Make a new version to change it.",Type.CAPTION,Md.SUCCESS,500); note.setPadding(view.dp(4),0,0,0); CobitView.most(note,2); levels.addView(note,new LayoutParams(0,-1,1)); levels.addView(view.action("Send rate list",Md.PRIMARY,()->rateList(contract.id)),new LayoutParams(-2,-1)); }
+        } else { TextView note=view.label(contract.office()?"From COBIT on the PC, where it is changed.":"Finalised. Make a new version to change it.",Type.CAPTION,Md.SUCCESS,500); note.setPadding(view.dp(4),0,0,0); CobitView.most(note,2); levels.addView(note,new LayoutParams(0,-1,1)); levels.addView(view.action("Send rate list",Md.PRIMARY,()->rateList(contract.id)),new LayoutParams(-2,-1)); }
         LinearLayout body=view.column();
         if(level==0) parties(body,contract); if(level==1) lines(body,contract); if(level==2) materials(body,contract); if(level==3) clauses(body,contract);
         if(level!=1) view.addPage(view.surface(body));
@@ -83,23 +85,26 @@ final class ContractPages {
         catch(IllegalArgumentException no) { Popup.show(view.activity,"Not ready to send",Popup.text(view.activity,no.getMessage(),Type.TITLE,Md.ON_SURFACE),600,Popup.close("Close")); }
     }
 
+    /** Files it under another project, with its other versions. */
+    private void project(Contract contract) { view.projects().choose("Project of this agreement",contract.project,new String[]{contract.get("work"),contract.get("client"),contract.get("site")},to->store.fileContract(contract.id,to)); }
     private void next(Contract contract) {
         Contract next=store.nextVersion(contract.id); if(next==null) return;
         open=next.id; view.refresh(); Md.toast(view,next.label()+" made. "+contract.label()+" stays as it is.");
     }
-    private void locked(Contract contract,Runnable go) { if(contract.locked()) Md.toast(view,"It is finalised. Make a new version to change it."); else go.run(); }
+    private void locked(Contract contract,Runnable go) { if(contract.locked()) Md.toast(view,contract.office()?THERE:"It is finalised. Make a new version to change it."); else go.run(); }
     private void edit(Consumer<Contract> change) { try { store.editContract(open,change); } catch(Cobit.Finalised locked) { Md.toast(view,locked.getMessage()); } }
 
     // Level 1: the client and the work
 
     private void parties(LinearLayout body,Contract contract) {
+        boolean on=view.editing() && !contract.locked(); view.field(body,"Project",view.projects().name(contract.project),on?()->project(contract):null);
         for(int i=0;i<Contract.FIELDS.length;i++) {
-            String value=contract.get(Contract.FIELDS[i][0]); boolean theirs=i<3;
-            view.field(body,Contract.FIELDS[i][1],value,()->locked(contract,theirs?this::client:this::work));
+            String value=contract.get(Contract.FIELDS[i][0]); Runnable change=i<3?this::client:this::work;
+            view.field(body,Contract.FIELDS[i][1],value,on?change:null);
         }
-        view.field(body,"Date",BillPdf.day(contract.date),()->locked(contract,this::date));
-        view.field(body,"Project code",contract.code,()->Md.toast(view,"The site engineer enters this code with the measurements"));
-        if(!contract.from.isEmpty()) view.field(body,"Made from",contract.from,()->{});
+        view.field(body,"Date",BillPdf.day(contract.date),on?this::date:null);
+        view.field(body,"Our code",contract.code,()->Md.toast(view,"The site engineer enters this code with the measurements"));
+        if(!contract.from.isEmpty()) view.field(body,"Made from",contract.from,null);
     }
     private void pick() { view.clients().choose(client->edit(c->c.fields.put("client",client.get("name")))); }
     private void client() { fields("Client",0,3,null); }
@@ -119,7 +124,7 @@ final class ContractPages {
 
     private void lines(LinearLayout body,Contract contract) {
         Table table=view.abstracts(); body.addView(table,new LayoutParams(-1,-2));
-        if(contract.lines.isEmpty()) table.none("No rates yet. Take them from an item list, or add an item.");
+        if(contract.lines.isEmpty()) table.none("No rates yet. Take them from a rate list, or add an item.");
         for(int i=0;i<contract.lines.size();i++) {
             Contract.Line line=contract.lines.get(i); int number=i+1; BigDecimal amount=line.amount();
             table.row(line.item.rate==null?Md.ERROR:Md.ON_SURFACE,()->locked(contract,()->line(number,line)),String.valueOf(number),line.item.name,(line.quantity==null?"per":Cobit.figure(line.quantity,Cobit.unit(line.item)))+"\n"+line.item.unit,line.item.rate==null?"not set":Cobit.money(line.item.rate),amount==null?"":Cobit.money(amount));
@@ -142,7 +147,7 @@ final class ContractPages {
     }
     private void take() {
         LinearLayout body=view.column(); Dialog[] page={null}; List<Cobit.ItemList> lists=store.lists();
-        if(lists.isEmpty()) view.none(body,"No item lists yet. Make one under Lists first.");
+        if(lists.isEmpty()) view.none(body,"No rate lists yet. Make one under My rate lists first.");
         for(Cobit.ItemList one:lists) view.line(body,one.title(),"",CobitView.count(one),"",()->{ page[0].dismiss(); edit(c->c.take(one)); });
         page[0]=Popup.page(view.activity,"Take rates from",view.plainScroll(view.surface(body)),Popup.close("Close"));
     }

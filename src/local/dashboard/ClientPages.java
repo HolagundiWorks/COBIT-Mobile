@@ -20,7 +20,7 @@ final class ClientPages {
 
     void list(LinearLayout body) {
         List<Client> clients=store.clients();
-        if(clients.isEmpty()) body.addView(Popup.empty(view.activity,"ic_person","No clients yet","Add one and choose them for a bill, an estimate, a contract or a quotation."));
+        if(clients.isEmpty()) body.addView(Popup.empty(view.activity,"ic_person","No clients yet","Add one and choose them for a bill, an estimate, an agreement or a quotation."));
         for(Client client:clients) view.line(body,client.name(),reach(client),"","",()->{ open=client.id; view.refresh(); });
     }
     private static String reach(Client client) {
@@ -33,11 +33,12 @@ final class ClientPages {
     boolean show() {
         Client client=open==null?null:store.client(open);
         if(client==null) { open=null; return false; }
-        LinearLayout header=view.heading(client.name(),reach(client),()->edit(client.id,null));
+        LinearLayout header=view.heading(client.name(),reach(client),()->read(client.id));
         header.addView(view.action("Edit",Md.PRIMARY,()->edit(client.id,null)),new LayoutParams(-2,view.dp(Md.TOUCH)));
         header.addView(view.icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->view.menu(client.name(),new String[]{"Edit details","Delete client"},()->edit(client.id,null),
-            ()->Popup.confirm(view.activity,"Delete this client?","Their bills, estimates and contracts stay, with the name on them.","Keep","Delete",()->{ open=null; store.deleteClient(client.id); }))),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
+            ()->Popup.confirm(view.activity,"Delete this client?","Their projects, bills, estimates and agreements stay, with the name on them.","Keep","Delete",()->{ open=null; store.deleteClient(client.id); }))),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
         LinearLayout body=view.column();
+        for(Project project:store.projects()) if(project.clientId.equals(client.id)) view.line(body,project.name(),"Project "+project.code+(project.get("site").isEmpty()?"":"  ·  "+project.get("site")),"","",()->view.showProject(project.id));
         for(Cobit.Book book:store.books()) if(book.clientId.equals(client.id)) {
             Cobit.Total total=Cobit.total(book);
             view.line(body,book.work.isEmpty()?Cobit.label(book):book.work,Cobit.label(book)+"  ·  "+BillPdf.day(book.date),"₹ "+Cobit.money(total.amount),"",book.status,()->view.showBill(book.id));
@@ -49,6 +50,12 @@ final class ClientPages {
         return true;
     }
 
+    /** The details of this client, only read; Edit opens them for writing. */
+    private void read(String id) {
+        Client client=store.client(id); if(client==null) return; String[] names=new String[Client.FIELDS.length],values=new String[names.length];
+        for(int i=0;i<names.length;i++) { names[i]=Client.FIELDS[i][1]; values[i]=client.get(Client.FIELDS[i][0]); }
+        FormEditor.read(view.activity,"Client details",names,values,()->edit(id,null));
+    }
     /** Asks for the details of this client, or of a new one if the id is empty. `then` gets the client once stored. */
     void edit(String id,Consumer<Client> then) {
         Client client=id.isEmpty()?new Client("",0):store.client(id); if(client==null) return;

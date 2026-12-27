@@ -43,6 +43,8 @@ final class Seal {
         if(HOLDS.size()>20000) HOLDS.clear(); HOLDS.add(all); return true;
     }
 
+    /** The fingerprint of the phone it was taken on. */
+    String phone() { return BillCode.phone(key); }
     String text() { return of+"|"+place+"|"+near+"|"+at+"|"+key+"|"+sign; }
     /** Null if there is none, or it is not one. */
     static Seal read(String text) {

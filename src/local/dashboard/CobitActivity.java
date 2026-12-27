@@ -13,12 +13,12 @@ public final class CobitActivity extends AppCompatActivity {
     private CobitView cobit;
 
     @Override protected void onCreate(Bundle state) {
-        Look.before(); super.onCreate(state); Md.init(this); Look.apply(this); edges();
+        Look.before(); super.onCreate(state); Md.init(this); Look.apply(this); edges(); Mark.here=()->Site.device("COBIT");
         cobit=new CobitView(this);
         FrameLayout screen=new FrameLayout(this); screen.setBackgroundColor(Md.SURFACE); FrameLayout.LayoutParams page=new FrameLayout.LayoutParams(-1,-1); page.topMargin=above; screen.addView(cobit,page);
         FrameLayout.LayoutParams foot=new FrameLayout.LayoutParams(-1,dp(Popup.BAR),Gravity.BOTTOM); foot.setMargins(dp(Md.GAP),0,dp(Md.GAP),dp(Md.edge)); screen.addView(cobit.navigation(),foot);
         setContentView(screen);
-        if(Vault.lost(this)) screen.post(()->Popup.show(this,"This phone has lost its key",Popup.text(this,"Bills, clients and item lists are kept encrypted, and the phone no longer has the key to them, as can happen when its security is reset. Restore them from the last backup in Downloads/COBIT, under More, Settings.",Type.TITLE,Md.ON_SURFACE),600,Popup.close("Close")));
+        if(Vault.lost(this)) screen.post(()->Popup.show(this,"This phone has lost its key",Popup.text(this,"Bills, clients and rate lists are kept encrypted, and the phone no longer has the key to them, as can happen when its security is reset. Restore them from the last backup in Downloads/COBIT, under More, Settings.",Type.TITLE,Md.ON_SURFACE),600,Popup.close("Close")));
         // Not again when Android brings the screen back.
         if(state==null) opened(getIntent()); else cobit.resume(state.getString("place",""));
     }
@@ -53,7 +53,7 @@ public final class CobitActivity extends AppCompatActivity {
         if(request==CobitView.MEASURED) cobit.measured(data.getData());
         if(request==CobitView.DRIVE) cobit.connect(data.getData());
     }
-    @Override public void onRequestPermissionsResult(int request,String[] names,int[] results) { super.onRequestPermissionsResult(request,names,results); if(request==Site.ASK) cobit.answered(); }
+    @Override public void onRequestPermissionsResult(int request,String[] names,int[] results) { super.onRequestPermissionsResult(request,names,results); if(request==Site.ASK) cobit.answered(); if(request==ScanPage.ASK) ScanPage.answered(); }
     /** Leaves the app open behind, so that it comes back at the same place. */
     @Override public void onBackPressed() { if(!cobit.back()) moveTaskToBack(true); }
 }

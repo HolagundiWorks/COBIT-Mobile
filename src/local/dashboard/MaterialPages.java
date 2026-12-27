@@ -24,12 +24,12 @@ final class MaterialPages {
         if(sheets.isEmpty()) body.addView(Popup.empty(view.activity,"ic_list","No material lists yet","Choose a trade, tick what the work needs, and add sizes, grades and makes."));
         for(Materials.Sheet one:sheets) view.line(body,one.work.isEmpty()?one.label():one.work,about(one),count(one),"",()->{ open=one.id; view.refresh(); });
     }
-    private static String count(Materials.Sheet one) { return one.lines.size()+(one.lines.size()==1?" item":" items"); }
+    static String count(Materials.Sheet one) { return one.lines.size()+(one.lines.size()==1?" item":" items"); }
     private static String about(Materials.Sheet one) { return one.label()+(one.trade.isEmpty()?"":"  ·  "+one.trade)+"  ·  "+BillPdf.day(one.date)+(one.client.isEmpty()?"":"  ·  "+one.client); }
 
-    /** Asks for the trade, and then for its materials. With a contract, its work and client go along. */
-    void make(Contract contract) {
-        trade(chosen->{ Materials.Sheet sheet=store.addSheet(contract); open=sheet.id; view.showMaterials(sheet.id); tick(chosen); });
+    /** Asks for the trade, and then for its materials. With a contract or a project, its work and client go along. */
+    void make(Contract contract,String project) {
+        trade(chosen->{ Materials.Sheet sheet=store.addSheet(contract,project); view.showMaterials(sheet.id); tick(chosen); });
     }
     private void trade(Consumer<Materials.Trade> then) {
         List<Materials.Trade> all=new ArrayList<>(store.materials.trades.values()); String[] names=new String[all.size()]; Runnable[] actions=new Runnable[names.length];
@@ -58,7 +58,8 @@ final class MaterialPages {
         if(sheet==null) { open=null; return false; }
         LinearLayout header=view.heading(sheet.work.isEmpty()?sheet.label():sheet.work,about(sheet),this::details);
         header.addView(view.icon("ic_share","Share PDF",Md.PRIMARY,()->{ if(sheet.lines.isEmpty()) Md.toast(view,"There are no materials in it yet"); else view.send(BillPdf.fileName(sheet),BillPdf.of(sheet,store)); }),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
-        header.addView(view.icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->view.menu(sheet.label(),new String[]{"Edit details","Delete list"},this::details,
+        header.addView(view.icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->view.menu(sheet.label(),new String[]{"Edit details",view.projects().name(sheet.project).isEmpty()?"Put in a project":"Project: "+view.projects().name(sheet.project),"Delete list"},this::editDetails,
+            ()->view.projects().choose("Project of this list",sheet.project,new String[]{sheet.work,sheet.client,""},to->store.fileSheet(sheet.id,to)),
             ()->Popup.confirm(view.activity,"Delete this material list?","It cannot be brought back.","Keep","Delete",()->{ open=null; store.deleteSheet(sheet.id); }))),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
         LinearLayout strip=view.strip(); strip.addView(view.action("Add from a trade",Md.PRIMARY,()->trade(this::tick)),new LayoutParams(-2,view.dp(Md.TOUCH)));
         strip.addView(view.action("Add another",Md.PRIMARY,()->FormEditor.show(view.activity,"Material",new String[]{"Material","Unit","Specification"},new String[]{"","Nos",""},typed->{ if(!typed[0].isEmpty()) store.editSheet(sheet.id,s->{ Materials.Line line=new Materials.Line(CobitStore.id(),""); line.name=typed[0]; line.unit=typed[1].isEmpty()?"Nos":typed[1]; line.specs.put("",typed[2]); s.lines.add(line); }); })),new LayoutParams(-2,view.dp(Md.TOUCH)));
@@ -73,6 +74,10 @@ final class MaterialPages {
         return true;
     }
     private void details() {
+        Materials.Sheet sheet=store.sheet(open); if(sheet==null) return;
+        FormEditor.read(view.activity,"Material list",new String[]{"Project","Name of work","Client","List no.","Date"},new String[]{view.projects().name(sheet.project),sheet.work,sheet.client,sheet.number,BillPdf.day(sheet.date)},this::editDetails);
+    }
+    private void editDetails() {
         Materials.Sheet sheet=store.sheet(open); if(sheet==null) return;
         FormEditor.show(view.activity,"Material list",new String[]{"Name of work","Client","List no."},new String[]{sheet.work,sheet.client,sheet.number},false,"Choose client",fields->view.clients().choose(client->fields[1].setText(client.get("name"))),typed->store.editSheet(sheet.id,s->{ s.work=typed[0]; s.client=typed[1]; s.number=typed[2]; }));
     }

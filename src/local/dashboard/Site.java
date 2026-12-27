@@ -56,18 +56,34 @@ final class Site implements LocationListener {
         return !open?"Location is off on this phone":good()?"GPS ±"+Math.max(1,Math.round(here.getAccuracy()))+" m":"Finding GPS…";
     }
 
+    /** The phone's own key, made at the first use. It cannot be read or copied, so what it signed was signed here. */
+    private static synchronized KeyStore keys() throws java.security.GeneralSecurityException, java.io.IOException {
+        KeyStore store=KeyStore.getInstance("AndroidKeyStore"); store.load(null);
+        if(!store.containsAlias(KEY)) {
+            KeyPairGenerator maker=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
+            maker.initialize(new KeyGenParameterSpec.Builder(KEY,KeyProperties.PURPOSE_SIGN).setDigests(KeyProperties.DIGEST_SHA256).build()); maker.generateKeyPair();
+        }
+        return store;
+    }
     /** Null while the place is not known well enough. */
     Seal seal(String of,String item,String[] cells) {
         if(!on() || !good()) return null;
         try {
-            KeyStore store=KeyStore.getInstance("AndroidKeyStore"); store.load(null);
-            if(!store.containsAlias(KEY)) {
-                KeyPairGenerator maker=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
-                maker.initialize(new KeyGenParameterSpec.Builder(KEY,KeyProperties.PURPOSE_SIGN).setDigests(KeyProperties.DIGEST_SHA256).build()); maker.generateKeyPair();
-            }
-            PublicKey known=store.getCertificate(KEY).getPublicKey();
+            KeyStore store=keys(); PublicKey known=store.getCertificate(KEY).getPublicKey();
             return Seal.make((PrivateKey)store.getKey(KEY,null),known,of,item,cells,here.getLatitude(),here.getLongitude(),Math.max(1,Math.round(here.getAccuracy())),System.currentTimeMillis());
         } catch(java.security.GeneralSecurityException | java.io.IOException | RuntimeException error) { Log.w("Site","Could not seal a measurement",error); return null; }
+    }
+    /** The phone's model, as its maker names it. */
+    static String model() { String name=(android.os.Build.MODEL==null?"":android.os.Build.MODEL).replaceAll("[^A-Za-z0-9 _.()+-]"," ").replaceAll(" +"," ").trim(); return name.length()>14?name.substring(0,14).trim():name; }
+    private static String device;
+    /** This phone as it is written beside a measurement: app, model and fingerprint. */
+    static synchronized String device(String app) { if(device==null) { String phone=phone(); if(phone.isEmpty()) return ""; device=BillCode.device(app,model(),phone); } return device; }
+    /** The fingerprint of this phone's key; empty if it cannot be had. */
+    static String phone() { try { return BillCode.phone(java.util.Base64.getEncoder().encodeToString(keys().getCertificate(KEY).getPublicKey().getEncoded())); } catch(java.security.GeneralSecurityException | java.io.IOException | RuntimeException error) { Log.w("Site","No fingerprint",error); return ""; } }
+    /** What the QR code of a bill says, signed by this phone. Null if the phone cannot sign; the bill then says so. */
+    static BillCode code(String app,String title,String... lines) {
+        try { KeyStore store=keys(); return BillCode.make((PrivateKey)store.getKey(KEY,null),store.getCertificate(KEY).getPublicKey(),app,title,lines); }
+        catch(java.security.GeneralSecurityException | java.io.IOException | RuntimeException error) { Log.w("Site","Could not sign a bill",error); return null; }
     }
 
     @Override public void onLocationChanged(Location place) {

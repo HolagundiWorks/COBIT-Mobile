@@ -161,6 +161,7 @@ final class CobitWeb {
         }
         boolean known=false;
         for(String cookie:headers.getOrDefault("cookie","").split(";")) known|=MessageDigest.isEqual(cookie.trim().getBytes(StandardCharsets.UTF_8),("cobit="+secret).getBytes(StandardCharsets.UTF_8));
+        String key=headers.getOrDefault("authorization",""); if(path.startsWith("/api/sync/")) known=key.startsWith("Bearer ") && Office.known(context,key.substring(7));
         JSONObject body=null;
         if(first[0].equals("POST")) {
             String origin=headers.get("origin");
@@ -173,6 +174,7 @@ final class CobitWeb {
             for(int at=0,count;at<length;at+=count) { count=in.read(bytes,at,length-at); if(count<0) throw new IOException("Closed"); }
             body=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
             if(path.equals("/api/pair")) return pair(body.getString("code"));
+            if(path.startsWith("/api/sync/")) return sync(path.substring(10),body,known);
         } else if(!first[0].equals("GET")) throw new Refused(405,"Bad request");
         if(!known) throw new Refused(401,"Enter the code on the phone");
         // A page left open asks for changes by itself, which is not use.
@@ -227,43 +229,58 @@ final class CobitWeb {
         return answer;
     }
 
+    /** COBIT on the PC, which gives the code once and then a key. What it does by itself is not use. */
+    private Answer sync(String step,JSONObject body,boolean known) throws Refused, JSONException {
+        if(step.equals("hello")) { if(!body.optBoolean("Auto")) lastUse=System.currentTimeMillis(); return json(Office.hello(context,body.getString("Pc"),body.getString("Nonce"),tls.fingerprint)); }
+        if(step.equals("pair")) { check(body.getString("Code")); lastUse=System.currentTimeMillis(); JSONObject made=Office.pair(context,body.getString("Pc"),body.getString("Name")); store.tell(); return json(made); }
+        if(!known) throw new Refused(401,"Enter the code on the phone");
+        switch(step) { case "begin": return json(Office.begin(context)); case "take": return json(Office.take(context,body)); case "answer": return json(Office.answer(context,body)); default: throw new Refused(404,"Not found"); }
+    }
     private synchronized Answer pair(String typed) throws Refused, JSONException {
+        check(typed); paired=true; lastUse=System.currentTimeMillis(); changed.run();
+        Answer answer=json(new JSONObject().put("done",true));
+        answer.extra="Set-Cookie: cobit="+secret+"; Path=/; Secure; HttpOnly; SameSite=Strict\r\n";
+        return answer;
+    }
+    /** The code is good once. */
+    private synchronized void check(String typed) throws Refused {
         if(!MessageDigest.isEqual(typed.trim().getBytes(StandardCharsets.UTF_8),code.getBytes(StandardCharsets.UTF_8))) {
             // A few guesses, then the code is another one.
             if(++wrong>=TRIES) { newCode(); changed.run(); throw new Refused(403,"Wrong too often. The phone now shows a new code."); }
             throw new Refused(403,"That is not the code on the phone");
         }
-        newCode(); paired=true; lastUse=System.currentTimeMillis(); changed.run();
-        Answer answer=json(new JSONObject().put("done",true));
-        answer.extra="Set-Cookie: cobit="+secret+"; Path=/; Secure; HttpOnly; SameSite=Strict\r\n";
-        return answer;
+        newCode(); changed.run();
     }
 
     // What the page shows. All arithmetic is done here, so that the PC and the phone cannot disagree.
 
     private JSONObject state() throws JSONException {
         long change=store.change();
-        JSONArray books=new JSONArray(),lists=new JSONArray();
-        for(Cobit.Book book:store.books()) books.put(new JSONObject().put("id",book.id).put("work",book.work).put("client",book.client).put("number",book.number)
-            .put("clientId",book.clientId).put("label",Cobit.label(book)).put("estimate",Cobit.estimate(book)).put("status",book.status).put("year",Cobit.year(book.date)).put("date",BillPdf.day(book.date)).put("total",Cobit.money(Cobit.total(book).amount)).put("open",Cobit.total(book).open));
+        JSONArray books=new JSONArray(),lists=new JSONArray(),projects=new JSONArray(),about=new JSONArray();
+        java.util.List<Project> known=store.projects(); java.util.List<Contract> agreed=store.contracts(); java.util.List<Cobit.Book> papers=store.books(); JSONObject stages=new JSONObject(); for(String[] one:Project.STATUSES) stages.put(one[0],one[1]);
+        for(Project one:known) { Project.Sum sum=Project.sum(one.id,agreed,papers); projects.put(new JSONObject().put("id",one.id).put("code",one.code).put("clientId",one.clientId).put("name",one.name()).put("client",one.get("client")).put("site",one.get("location").isEmpty()?one.get("site"):one.get("location")).put("linked",store.linked(one.id)).put("fields",new JSONObject(one.fields)).put("status",one.status)
+            .put("value",sum.value==null?"":Cobit.money(sum.value)).put("billed",Cobit.money(sum.billed)).put("balance",sum.value==null?"":Cobit.money(sum.balance().abs())).put("over",sum.over()).put("note",sum.note())); }
+        for(String[] field:Project.FIELDS) about.put(new JSONObject().put("field",field[0]).put("label",field[1]));
+        for(Cobit.Book book:papers) books.put(new JSONObject().put("id",book.id).put("work",book.work).put("client",book.client).put("number",book.number)
+            .put("clientId",book.clientId).put("project",book.project).put("fits",Project.like(book,agreed,known)).put("label",Cobit.label(book)).put("estimate",Cobit.estimate(book)).put("status",book.status).put("year",Cobit.year(book.date)).put("date",BillPdf.day(book.date)).put("total",Cobit.money(Cobit.total(book).amount)).put("open",Cobit.total(book).open));
         for(Cobit.ItemList list:store.lists()) {
             JSONArray items=new JSONArray();
             for(Cobit.Item item:list.items) items.put(shape(new JSONObject(),item,store.imperial()).put("key",item.key).put("name",item.name).put("unit",item.unit).put("rate",item.rate==null?"":Cobit.money(item.rate)));
             lists.put(new JSONObject().put("trade",Trades.is(list.id)).put("id",list.id).put("name",list.name).put("version",list.version).put("title",list.title()).put("client",list.client).put("work",list.work).put("number",list.number).put("file",BillPdf.fileName(list)).put("items",items));
         }
         JSONArray contracts=new JSONArray(),clients=new JSONArray(),types=new JSONArray(); java.util.Set<String> families=new java.util.HashSet<>();
-        for(Contract one:store.contracts()) contracts.put(new JSONObject().put("id",one.id).put("latest",families.add(one.family)).put("work",one.title()).put("client",one.get("client")).put("clientId",one.clientId).put("label",one.label()).put("code",one.code).put("number",one.get("number")).put("version",one.version)
+        for(Contract one:agreed) contracts.put(new JSONObject().put("id",one.id).put("latest",families.add(one.family)).put("office",one.office()).put("work",one.title()).put("client",one.get("client")).put("clientId",one.clientId).put("project",one.project).put("label",one.label()).put("code",one.code).put("number",one.get("number")).put("version",one.version)
             .put("type",Contract.type(one.type)[1]).put("status",one.status).put("date",BillPdf.day(one.date)).put("total",one.total()==null?"":Cobit.money(one.total().amount)));
         for(Client one:store.clients()) clients.put(new JSONObject().put("id",one.id).put("fields",new JSONObject(one.fields)));
         for(String[] type:Contract.TYPES) types.put(new JSONObject().put("type",type[0]).put("name",type[1]));
-        JSONArray sheets=new JSONArray(); for(Materials.Sheet one:store.sheets()) sheets.put(sheet(one));
+        JSONArray sheets=new JSONArray(); for(Materials.Sheet one:store.sheets()) sheets.put(sheet(one).put("fits",Project.like(one,agreed,known)));
         JSONArray reach=new JSONArray(); for(String[] field:Client.FIELDS) reach.put(new JSONObject().put("field",field[0]).put("label",field[1]));
         JSONArray trades=new JSONArray(); java.util.List<Trades.Trade> chosen=store.chosenTrades(); for(Trades.Trade one:store.trades.all.values()) trades.put(new JSONObject().put("id",one.id).put("name",one.list.name).put("on",chosen.contains(one)));
         JSONArray profile=new JSONArray(); Map<String,String> filled=store.profile();
         for(String[] field:Cobit.PROFILE) profile.put(new JSONObject().put("field",field[0]).put("label",field[1]).put("value",filled.get(field[0])));
         JSONArray kinds=new JSONArray(); for(String[] kind:Cobit.KINDS) if(!kind[0].equals(Cobit.ESTIMATE)) kinds.put(new JSONObject().put("kind",kind[0]).put("name",kind[1]));
         JSONObject statuses=new JSONObject(); for(String[] status:Cobit.STATUSES) statuses.put(status[0],status[1]);
-        return new JSONObject().put("version",CobitBrand.version(context)).put("developer",Maker.NAME).put("mail",Maker.MAIL).put("site",CobitBrand.SITE).put("kinds",kinds).put("statuses",statuses).put("terms",String.join("\n",store.terms())).put("logo",store.logoVersion()).put("change",change).put("imperial",store.imperial()).put("daily",DailyBackup.on(context)).put("phoneCopy",DailyBackup.about(context,false)).put("phoneWrong",DailyBackup.wrong(context,false)).put("driveCopy",DailyBackup.about(context,true)).put("driveWrong",DailyBackup.wrong(context,true)).put("contracts",contracts).put("clients",clients).put("types",types).put("clientFields",reach).put("levels",new JSONArray(java.util.Arrays.asList(Contract.LEVELS))).put("books",books).put("lists",lists).put("units",new JSONArray(Cobit.UNITS.keySet())).put("profile",profile).put("trades",trades).put("tradeNote",Trades.NOTE).put("sheets",sheets);
+        return new JSONObject().put("version",CobitBrand.version(context)).put("developer",Maker.NAME).put("mail",Maker.MAIL).put("site",CobitBrand.SITE).put("kinds",kinds).put("statuses",statuses).put("projectStatuses",stages).put("terms",String.join("\n",store.terms())).put("logo",store.logoVersion()).put("change",change).put("imperial",store.imperial()).put("daily",DailyBackup.on(context)).put("phoneCopy",DailyBackup.about(context,false)).put("phoneWrong",DailyBackup.wrong(context,false)).put("driveCopy",DailyBackup.about(context,true)).put("driveWrong",DailyBackup.wrong(context,true)).put("projects",projects).put("projectFields",about).put("contracts",contracts).put("clients",clients).put("types",types).put("clientFields",reach).put("levels",new JSONArray(java.util.Arrays.asList(Contract.LEVELS))).put("books",books).put("lists",lists).put("units",new JSONArray(Cobit.UNITS.keySet())).put("profile",profile).put("trades",trades).put("tradeNote",Trades.NOTE).put("sheets",sheets);
     }
 
     /** The materials of every trade with their usual sizes, grades and makes, which stay the same while the app runs. */
@@ -281,7 +298,7 @@ final class CobitWeb {
         JSONArray lines=new JSONArray();
         for(Materials.Line one:sheet.lines) { JSONArray specs=new JSONArray(); for(Map.Entry<String,String> spec:one.specs.entrySet()) specs.put(new JSONArray().put(spec.getKey()).put(spec.getValue()));
             lines.put(new JSONObject().put("key",one.id).put("kind",one.kind).put("name",one.name).put("unit",one.unit).put("about",one.about()).put("standard",one.standard).put("make",one.make).put("model",one.model).put("note",one.note).put("quantity",Materials.figure(one.quantity)).put("specs",specs)); }
-        return new JSONObject().put("id",sheet.id).put("label",sheet.label()).put("trade",sheet.trade).put("work",sheet.work).put("client",sheet.client).put("clientId",sheet.clientId).put("number",sheet.number).put("date",sheet.date).put("day",BillPdf.day(sheet.date)).put("file",BillPdf.fileName(sheet)).put("lines",lines);
+        return new JSONObject().put("id",sheet.id).put("label",sheet.label()).put("trade",sheet.trade).put("work",sheet.work).put("client",sheet.client).put("clientId",sheet.clientId).put("project",sheet.project).put("number",sheet.number).put("date",sheet.date).put("day",BillPdf.day(sheet.date)).put("file",BillPdf.fileName(sheet)).put("lines",lines);
     }
     /** How an item is measured: the names of its sizes, which are fixed, and the ways to choose from. */
     private static JSONObject shape(JSONObject into,Cobit.Item item,boolean imperial) throws JSONException {
@@ -300,8 +317,8 @@ final class CobitWeb {
         for(Contract.Clause one:contract.clauses) clauses.put(new JSONObject().put("key",one.id).put("title",one.title).put("text",one.text));
         for(Contract one:store.versions(contract.family)) versions.put(new JSONObject().put("id",one.id).put("version",one.version).put("status",one.status));
         java.util.List<String> changes=store.changes(contract); Cobit.Total total=contract.total();
-        return new JSONObject().put("id",contract.id).put("title",contract.title()).put("code",contract.code).put("label",contract.label()).put("type",Contract.type(contract.type)[1]).put("version",contract.version).put("status",contract.status).put("date",contract.date).put("from",contract.from)
-            .put("fields",fields).put("lines",lines).put("materials",materials).put("clauses",clauses).put("versions",versions).put("changes",changes==null?"":String.join(", ",changes).toLowerCase(Locale.ROOT)).put("discount",Cobit.percent(contract.discount)).put("gross",total==null?"":Cobit.money(total.gross)).put("less",total==null?"":Cobit.money(total.less)).put("total",total==null?"":Cobit.money(total.amount)).put("file",BillPdf.fileName(contract));
+        return new JSONObject().put("id",contract.id).put("title",contract.title()).put("project",contract.project).put("code",contract.code).put("label",contract.label()).put("type",Contract.type(contract.type)[1]).put("version",contract.version).put("status",contract.status).put("date",contract.date).put("from",contract.from)
+            .put("fields",fields).put("lines",lines).put("materials",materials).put("clauses",clauses).put("versions",versions).put("office",contract.office()).put("changes",changes==null?"":String.join(", ",changes).toLowerCase(Locale.ROOT)).put("discount",Cobit.percent(contract.discount)).put("gross",total==null?"":Cobit.money(total.gross)).put("less",total==null?"":Cobit.money(total.less)).put("total",total==null?"":Cobit.money(total.amount)).put("file",BillPdf.fileName(contract));
     }
 
     private JSONObject book(Cobit.Book book) throws JSONException {
@@ -325,11 +342,16 @@ final class CobitWeb {
                 .put("quantity",sum.wrong>0?"":Cobit.figure(sum.quantity,unit)).put("less",Cobit.lessBefore(entry)).put("under",entry.clash || sum.less && sum.quantity.signum()<0).put("amount",sum.amount==null?"":Cobit.money(sum.amount)).put("rows",rows));
         }
         Cobit.Total total=Cobit.total(book);
-        return new JSONObject().put("of",book.of).put("correction",Cobit.correction(book)).put("changes",Cobit.changed(book)).put("sealed",Cobit.sealed(book)).put("id",book.id).put("work",book.work).put("client",book.client).put("number",book.number).put("label",Cobit.label(book)).put("kind",book.kind).put("estimate",Cobit.estimate(book)).put("status",book.status).put("from",book.from).put("year",Cobit.year(book.date)).put("date",book.date)
-            .put("imperial",book.imperial).put("rates",book.rates).put("list",book.list).put("file",BillPdf.fileName(book)).put("entries",entries).put("discount",Cobit.percent(book)).put("gross",Cobit.money(total.gross)).put("less",Cobit.money(total.less)).put("total",Cobit.money(total.amount)).put("open",total.open)
+        return new JSONObject().put("of",book.of).put("correction",Cobit.correction(book)).put("changes",Cobit.changed(book)).put("sealed",Cobit.sealed(book)).put("id",book.id).put("project",book.project).put("work",book.work).put("client",book.client).put("number",book.number).put("label",Cobit.label(book)).put("kind",book.kind).put("estimate",Cobit.estimate(book)).put("status",book.status).put("from",book.from).put("year",Cobit.year(book.date)).put("date",book.date)
+            .put("imperial",book.imperial).put("rates",book.rates).put("list",book.list).put("file",BillPdf.fileName(book)).put("entries",entries).put("discount",Cobit.percent(book)).put("gross",Cobit.money(total.gross)).put("less",Cobit.money(total.less)).put("total",Cobit.money(total.amount)).put("open",total.open).put("taken",store.taken(book)).put("office",book.office.isEmpty()?JSONObject.NULL:office(book))
             .put("follows",Cobit.follows(book)).put("net",book.net).put("earlier",String.join(", ",book.earlier)).put("waiting",String.join(", ",book.waiting)).put("shrunk",Cobit.locked(book)?"":Cobit.shrunk(book));
     }
 
+    /** What a bill for an agreement of COBIT on the PC can take its items from, and how it stands there. */
+    private JSONObject office(Cobit.Book book) throws JSONException {
+        JSONArray items=new JSONArray(); Cobit.ItemList list=store.list(book.list); if(list!=null) for(Cobit.Item item:list.items) items.put(new JSONObject().put("key",item.key).put("name",item.name).put("unit",item.unit).put("rate",item.rate==null?"":Cobit.money(item.rate)));
+        return new JSONObject().put("id",book.list).put("title",book.rates).put("items",items).put("state",Office.state(context,book));
+    }
     private static String text(JSONObject from,String name,int most) throws JSONException {
         String text=from.getString(name).replaceAll("\\p{Cntrl}+"," ").trim();
         if(text.length()>most) throw new IllegalArgumentException("Too long");
@@ -341,7 +363,8 @@ final class CobitWeb {
         String id=ask.optString("id"),key=ask.optString("key"),row=ask.optString("row");
         JSONObject answer=new JSONObject();
         switch(ask.getString("act")) {
-            case "newBook": answer.put("id",store.addBook(ask.optBoolean("estimate")).id); break;
+            case "newBook": answer.put("id",store.addBook(ask.optBoolean("estimate"),ask.optString("project")).id); break;
+            case "officeBill": { Contract from=found(store.contract(id)); if(!from.office()) throw new Refused(409,"That agreement is not from the PC"); answer.put("id",found(Office.bill(context,from.family)).id); break; }
             case "status": kept(store.setStatus(id,ask.getString("value"))); break;
             case "convert": answer.put("id",found(store.convert(id,ask.getString("kind"),ask.getBoolean("measures"))).id); break;
             case "client": {
@@ -353,7 +376,19 @@ final class CobitWeb {
                 answer.put("id",found(store.saveClient(id,fields))); break;
             }
             case "deleteClient": store.deleteClient(id); break;
-            case "newContract": answer.put("id",store.addContract(ask.getString("type"),ask.optString("estimate")).id); break;
+            case "project": {
+                JSONObject typed=ask.getJSONObject("fields"); Map<String,String> fields=new HashMap<>();
+                for(String[] field:Project.FIELDS) if(typed.has(field[0])) fields.put(field[0],text(typed,field[0],300));
+                if((id.isEmpty() || fields.containsKey("name")) && fields.getOrDefault("name","").isEmpty()) throw new Refused(422,"A project needs a name");
+                answer.put("id",found(store.saveProject(id,fields))); break;
+            }
+            case "projectStatus": { String to=ask.getString("value"); if(Project.status(to)==null) throw new Refused(400,"Bad request"); found(store.project(id)); store.setProjectStatus(id,to); break; }
+            case "deleteProject": store.deleteProject(id); break;
+            case "file": {
+                String to=ask.getString("project"); if(!to.isEmpty()) found(store.project(to));
+                switch(ask.getString("what")) { case "book": kept(store.fileBook(id,to)); break; case "contract": kept(store.fileContract(id,to)); break; case "sheet": kept(store.fileSheet(id,to)); break; default: throw new Refused(400,"Bad request"); } break;
+            }
+            case "newContract": answer.put("id",store.addContract(ask.getString("type"),ask.optString("estimate"),ask.optString("project")).id); break;
             case "contractStatus": kept(store.setContractStatus(id,ask.getString("value"))); break;
             case "nextVersion": answer.put("id",found(store.nextVersion(id)).id); break;
             case "deleteContract": store.deleteContract(id); break;
@@ -441,6 +476,7 @@ final class CobitWeb {
             case "units": store.setImperial(ask.getBoolean("imperial")); break;
             case "daily": DailyBackup.turn(context,ask.getBoolean("value")); break;
             case "apply": {
+                Cobit.Book mine=store.book(id); if(mine!=null && !mine.office.isEmpty()) throw new Refused(422,"This bill has the rates of its agreement from the office");
                 Cobit.ItemList list=found(store.list(ask.getString("list")));
                 int[] missing={0};
                 kept(store.editBook(id,book->missing[0]=Cobit.apply(book,list)));
@@ -486,7 +522,7 @@ final class CobitWeb {
             case "correct": answer.put("id",found(store.correct(id)).id); break;
             case "unseal": kept(store.editBook(id,book->{ Cobit.Entry entry=book.entry(key); if(entry!=null) Cobit.unseal(entry,row); })); break;
             case "putBack": kept(store.editBook(id,book->{ Cobit.Entry entry=book.entry(key); if(entry!=null && entry.row(row)!=null && entry.row(row).mark.gone()) entry.row(row).mark.back(); })); break;
-            case "newSheet": { String from=ask.optString("contract"); answer.put("id",store.addSheet(from.isEmpty()?null:found(store.contract(from))).id); break; }
+            case "newSheet": { String from=ask.optString("contract"); answer.put("id",store.addSheet(from.isEmpty()?null:found(store.contract(from)),ask.optString("project")).id); break; }
             case "sheetField": {
                 String field=ask.getString("field"),value=text(ask,"value",200); if(field.equals("date")) try { java.time.LocalDate.parse(value); } catch(RuntimeException bad) { throw new Refused(422,"Choose a date"); }
                 if(!field.matches("work|client|number|date")) throw new Refused(400,"Bad request");
@@ -530,7 +566,7 @@ final class CobitWeb {
             case "client": book.client=value; break;
             case "number": book.number=value; break;
             case "kind": if(Cobit.estimate(book) || value.equals(Cobit.ESTIMATE)) throw new IllegalArgumentException("Not a bill"); book.kind=Cobit.kind(value)[0]; break;
-            case "discount": book.discount=Cobit.percent(value); break;
+            case "discount": if(!book.office.isEmpty() && !value.trim().isEmpty()) throw new IllegalArgumentException("The agreement from the office has no discount"); book.discount=Cobit.percent(value); break;
             case "date": book.date=value; break;
             case "net": book.net=value.equals("yes"); break;
             default: throw new IllegalArgumentException("No such field");

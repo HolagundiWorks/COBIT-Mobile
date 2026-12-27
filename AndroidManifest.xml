@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.cobit" android:versionCode="19" android:versionName="2.6.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.cobit" android:versionCode="23" android:versionName="2.10.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="32" />
     <!-- For the page on the PC: answering the local network, and staying awake while it is switched on. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -8,6 +8,10 @@
     <!-- Only while GPS tags are switched on and measurements are on show. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Only while the QR code of a bill is scanned. No picture is kept. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <queries>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>

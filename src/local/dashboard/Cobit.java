@@ -56,7 +56,7 @@ final class Cobit {
         /** Whom the last quotation made from it was for, for what work and under which number. */ String client="",work="",number="";
         final List<Item> items=new ArrayList<>();
         ItemList(String id,String family,int version,long created) { this.id=id; this.family=family; this.version=version; this.created=created; }
-        String title() { return (name.isEmpty()?"Item list":name)+" v"+version; }
+        String title() { return (name.isEmpty()?"Rate list":name)+" v"+version; }
         Item item(String key) { for(Item item:items) if(item.key.equals(key)) return item; return null; }
     }
 
@@ -112,7 +112,7 @@ final class Cobit {
     /** Puts a measurement in, or changes the one of this id. The figures of one taken on site stay, unless its seal is given up or this is a correction copy. */
     static void measure(Book book,Entry entry,String id,String[] cells,Seal fresh,boolean unseal) {
         Row old=entry.row(id);
-        if(old==null) { Row row=new Row(id,cells); row.mark.seal=fresh; if(correction(book)) row.mark.change=Mark.ADDED; entry.rows.add(row); return; }
+        if(old==null) { Row row=new Row(id,cells); row.mark=Mark.fresh(fresh); if(correction(book)) row.mark.change=Mark.ADDED; entry.rows.add(row); return; }
         if(old.mark.gone()) throw new Sealed("It is taken out of this correction copy. Put it back first.");
         if(!correction(book) && old.mark.seal!=null && !unseal && !Mark.sizes(old.cells,cells)) throw new Sealed("It was taken on site, so its figures stay. Make a correction copy, or edit it without its GPS tag.");
         old.mark.edit(old.cells,cells,correction(book),fresh); old.cells=cells;
@@ -140,24 +140,46 @@ final class Cobit {
     static String open(Book book) { return estimate(book)?"not priced":"not billed"; }
     /** Puts the work of an estimate into this new bill, with or without its measurements. The estimate stays as it is. */
     static void convert(Book from,Book bill,boolean measures,java.util.function.Supplier<String> ids) {
-        bill.work=from.work; bill.client=from.client; bill.clientId=from.clientId; bill.contractor=from.contractor; bill.imperial=from.imperial; bill.rates=from.rates; bill.list=from.list; bill.discount=from.discount; bill.from=label(from);
+        bill.work=from.work; bill.client=from.client; bill.clientId=from.clientId; bill.project=from.project; bill.contractor=from.contractor; bill.imperial=from.imperial; bill.rates=from.rates; bill.list=from.list; bill.discount=from.discount; bill.from=label(from);
         bill.entries.clear();
         for(Entry entry:from.entries) {
             Entry copy=new Entry(entry.item.copy()); bill.entries.add(copy);
-            if(measures) for(Row row:entry.rows) if(!row.mark.gone()) { Row same=new Row(ids.get(),row.cells.clone()); same.mark.seal=row.mark.seal; copy.rows.add(same); }
+            if(measures) for(Row row:entry.rows) if(!row.mark.gone()) { Row same=new Row(ids.get(),row.cells.clone()); same.mark=row.mark.plain(); copy.rows.add(same); }
         }
     }
 
     /** Makes this new book the correction copy of another: the same work and measurements, with every change to them marked. The original stays as it is. */
     static void correct(Book from,Book copy,int count) {
-        convert(from,copy,false,null); copy.kind=from.kind; copy.from=from.from; copy.date=from.date; copy.sheet=""; copy.of=label(from); copy.number=from.number+"-C"+count; copy.net=from.net; copy.entries.clear();
-        for(Entry entry:from.entries) { Entry same=new Entry(entry.item.copy()); copy.entries.add(same); for(Row row:entry.rows) if(!row.mark.gone()) { Row one=new Row(row.id,row.cells.clone()); one.mark.seal=row.mark.seal; same.rows.add(one); } }
+        convert(from,copy,false,null); copy.kind=from.kind; copy.from=from.from; copy.date=from.date; copy.sheet=""; copy.taken=from.taken; copy.of=label(from); copy.number=from.number+"-C"+count; copy.net=from.net; copy.entries.clear();
+        for(Entry entry:from.entries) { Entry same=new Entry(entry.item.copy()); copy.entries.add(same); for(Row row:entry.rows) if(!row.mark.gone()) { Row one=new Row(row.id,row.cells.clone()); one.mark=row.mark.plain(); same.rows.add(one); } }
     }
     static boolean correction(Book book) { return !book.of.isEmpty(); }
     static int changed(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.change.isEmpty()) count++; return count; }
+    /** The latest measurement that was taken on site, which is where the bill is tagged; null if none was. */
+    static Seal latest(Book book) { Seal latest=null; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) latest=BillCode.later(latest,row.mark.seal); return latest; }
+    static int measured(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) count++; return count; }
+    /** What its QR code says, after the name of the app. */
+    static String codeTitle(Book book) { return label(book)+(locked(book)?"":", "+status(book.status)[1]); }
+    /** `phone` and `model` are of the phone this runs on. */
+    static String[] codeLines(Book book,String phone,String model) { return new String[]{"Date: "+book.date,"Amount: "+codeAmount(book),BillCode.gps(latest(book)),"Measured: "+measuredOn(book,phone,model),BillCode.saved(book.saved)}; }
+    /** The phones it was measured on. ARTO signs what it sends, which vouches for all of it until a figure is changed here. */
+    static String measuredOn(Book book,String phone,String model) {
+        List<Mark> marks=new ArrayList<>(); for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) marks.add(row.mark);
+        BillCode by=book.taken.isEmpty()?null:BillCode.read(book.taken); return BillCode.measured(by==null?"":BillCode.device("ARTO",by.get("Taken"),by.phone)+(by.get("Sheet").equals(digest(book))?"":", edited since"),"COBIT",phone,model,marks);
+    }
+    private static String digest(Book book) { List<String> all=new ArrayList<>(); for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) all.add(SiteFile.line(entry.item.key,row.id,row.cells)); return SiteFile.digest(all); }
+    static String codeAmount(Book book) { return "INR "+total(book).amount.toPlainString(); }
+    /** What to tell of a code that holds, against the bills here. `mine` is the fingerprint of this phone. */
+    static String checked(BillCode code,String mine,List<Book> books) {
+        if(!code.phone.equals(mine)) return "It was made on another phone. Compare the phone's fingerprint with that on earlier bills from the same person.";
+        String title=code.title().replaceFirst("^COBIT ","").replaceFirst(", (Draft|Under processing)$",""); Book found=null;
+        for(Book book:books) if(!estimate(book) && label(book).equals(title) && book.date.equals(code.get("Date")) && (found==null || BillCode.saved(book.saved).endsWith(code.get("Saved")))) found=book;
+        if(found==null) return "It was made on this phone, but the bill is no longer here.";
+        return BillCode.saved(found.saved).endsWith(code.get("Saved")) && codeAmount(found).equals(code.get("Amount"))?"It was made on this phone, and the bill here is as it was then.":"It was made on this phone, but the bill here was changed since. It is now ₹ "+money(total(found).amount)+".";
+    }
     static int sealed(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(row.mark.seal!=null && !row.mark.gone()) count++; return count; }
     /** Tells the items how this bill is reckoned. Run whenever it is read. */
-    static Book settle(Book book) { for(Entry entry:book.entries) { entry.item.exact=book.exact; entry.item.metric=!book.imperial; if(estimate(book)) entry.item.round=0; } return book; }
+    static Book settle(Book book) { for(Entry entry:book.entries) { entry.item.exact=book.exact; entry.item.metric=!book.imperial; if(estimate(book) || !book.office.isEmpty()) entry.item.round=0; } return book; }
     static boolean rounded(Book book) { for(Entry entry:book.entries) if(unit(entry.item).round!=null) return true; return false; }
 
     /** What a contractor's bill can be: the stored name, the title printed on it and the short one. */
@@ -166,8 +188,8 @@ final class Cobit {
     static String label(Book book) { return (kind(book.kind)[2]+" "+book.number).trim(); }
 
     static final class Book {
-        final String id; final long created;
-        String work="",client="",number="",contractor="",date="",rates="",list="",kind="running",status="draft",/** The measurements from the site it was made from. */ sheet="",/** The bill this is a correction copy of; empty in an original. */ of="",/** The estimate it was made from. */ from="",/** The client in the client list, if they are in it. */ clientId="",/** What was printed as the client when this was finalised. Later changes to the client leave it alone. */ billed=""; boolean imperial; /** It was finalised while three decimals were still in use. */ boolean exact; /** Percent taken off the total; null for none. */ BigDecimal discount;
+        final String id; final long created; /** When it was last changed; 0 if that was before 2.7, when it was not noted. */ long saved;
+        String work="",client="",number="",contractor="",date="",rates="",list="",kind="running",status="draft",/** The measurements from the site it was made from. */ sheet="",/** What ARTO signed when it sent them, with the fingerprint of its phone. */ taken="",/** The bill this is a correction copy of; empty in an original. */ of="",/** The estimate it was made from. */ from="",/** The client in the client list, if they are in it. */ clientId="",/** The project it is filed under; empty for none, null until it is looked up. */ project="",/** The agreement of the office it is billed by, whatever its version; empty for the contractor's own. */ office="",/** What was printed as the client when this was finalised. Later changes to the client leave it alone. */ billed=""; boolean imperial; /** It was finalised while three decimals were still in use. */ boolean exact; /** Percent taken off the total; null for none. */ BigDecimal discount;
         /** It measures all work to date, and what earlier bills have billed is subtracted. Bills from before 2.6 do not. */ boolean net; /** The bills subtracted, as they are printed, and those left out because they are not finalised. */ final List<String> earlier=new ArrayList<>(),waiting=new ArrayList<>();
         final List<Entry> entries=new ArrayList<>();
         Book(String id,long created) { this.id=id; this.created=created; }
@@ -226,14 +248,14 @@ final class Cobit {
     }
 
     /** Whether earlier bills can be subtracted from this one: from a running or a final bill, but a first and final one has none before it. */
-    static boolean follows(Book book) { return book.kind.equals("running") || book.kind.equals("final"); }
+    static boolean follows(Book book) { return book.office.isEmpty() && (book.kind.equals("running") || book.kind.equals("final")); }
     /** The same name of work for the same client. */
     private static boolean sameWork(Book one,Book other) {
         if(!Client.same(one.work,other.work)) return false;
         return !one.clientId.isEmpty() && one.clientId.equals(other.clientId) || one.client.trim().equalsIgnoreCase(other.client.trim());
     }
     private static boolean earlier(Book one,Book other) { int by=one.date.compareTo(other.date); return by<0 || by==0 && one.created<other.created; }
-    private static boolean corrects(Book copy,Book original) { return correction(copy) && copy.of.equals(label(original)) && copy.number.startsWith(original.number+"-C") && sameWork(copy,original); }
+    static boolean corrects(Book copy,Book original) { return correction(copy) && copy.of.equals(label(original)) && copy.number.startsWith(original.number+"-C") && sameWork(copy,original); }
     /**
      * Finds what earlier bills have billed, among all there are. Those that count are finalised running bills of the same work and client with an
      * earlier date, or made earlier on the same day. The latest finalised correction copy of one stands in its place.
@@ -243,7 +265,7 @@ final class Cobit {
         if(!book.net || !follows(book)) return;
         // A correction copy stands where its original does.
         Book place=book; if(correction(book)) for(Book other:all) if(!correction(other) && corrects(book,other)) place=other;
-        List<Book> before=new ArrayList<>(); for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && other.kind.equals("running") && !correction(other) && sameWork(other,book) && earlier(other,place)) before.add(other);
+        List<Book> before=new ArrayList<>(); for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && other.kind.equals("running") && other.office.isEmpty() && !correction(other) && sameWork(other,book) && earlier(other,place)) before.add(other);
         before.sort((a,b)->a.date.equals(b.date)?Long.compare(a.created,b.created):a.date.compareTo(b.date));
         for(Book other:before) {
             if(!locked(other)) { book.waiting.add(dated(other)); continue; }

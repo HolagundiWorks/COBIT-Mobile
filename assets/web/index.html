@@ -110,9 +110,11 @@ dialog .content{padding:4px 16px 16px;overflow:auto;min-height:0} dialog .conten
 dialog input:not([type=checkbox]),dialog select{background-color:var(--field-2)} dialog input:not([type=checkbox]):hover,dialog select:hover{background-color:var(--layer-2-hover)}
 dialog footer{display:flex;justify-content:flex-end;gap:8px;padding:8px 16px 12px}
 .checks{margin-top:8px} .checks label{display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 0;border-bottom:1px solid var(--border-subtle);cursor:pointer} .checks span:nth-of-type(1){flex:1} .checks small{font-size:11px;color:var(--helper)}
+input[readonly],textarea[readonly],.details select:disabled{background-color:transparent;border-bottom-color:var(--border-subtle);color:var(--text);cursor:default} .details select:disabled{background-image:none}
 input:disabled,select:disabled,textarea:disabled{cursor:not-allowed;color:var(--text-2);border-bottom-color:transparent;opacity:1}
 textarea{display:block;width:100%;min-height:128px;padding:5px 8px;border:0;border-bottom:1px solid var(--border-strong);border-radius:var(--radius);background:var(--field);outline:2px solid transparent;outline-offset:-2px;resize:vertical} textarea:focus{outline-color:var(--focus)} dialog textarea{background:var(--field-2)}
-.tag.draft{background:var(--grey);color:var(--on-grey)} .tag.processing{background:var(--blue);color:var(--on-blue)} .tag.final{background:var(--green);color:var(--on-green)} .tag.draft,.tag.processing,.tag.final{margin:0;white-space:nowrap}
+.tag.draft{background:var(--grey);color:var(--on-grey)} .tag.processing,.tag.running{background:var(--blue);color:var(--on-blue)} .tag.final,.tag.completed{background:var(--green);color:var(--on-green)} .tag.draft,.tag.processing,.tag.final,.tag.running,.tag.completed{margin:0;white-space:nowrap}
+.fact strong.bad{color:var(--text-error)}
 .note.info{border-color:#4589ff66;border-left-color:var(--info)} .note.info>svg{fill:var(--info)}
 .head .state,.toolbar .year{width:auto} .tile .off{margin-left:auto} .tile .off input{width:96px;text-align:right;background-color:var(--field-2)} .tile .off+div{margin-left:0;min-width:200px}
 #about{font-size:11px;line-height:16px;color:var(--helper)} #about a{color:var(--link)}
@@ -134,7 +136,8 @@ tr.mark>td{background:var(--mark);border-top-color:var(--mark)} tr.gone input{te
 .spin{width:16px;height:16px;flex:none;border:2px solid var(--border-interactive);border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite} @keyframes spin{to{transform:rotate(1turn)}} @media(prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
 .skeleton{height:32px;border-bottom:1px solid var(--background);background:var(--layer)} .skeleton:first-child{background:var(--layer-accent)}
 #pair{max-width:360px;margin:8vh auto 0;padding:16px;background:var(--layer);border-radius:var(--radius)} #pair p{margin-top:4px} #pair label{margin:16px 0 12px} #pair input{background-color:var(--field-2);font-size:14px;letter-spacing:.15em} #pair .btn{width:100%}
-@media(max-width:900px){.sheet table{min-width:760px} header .logo{margin-right:8px} #nav button{padding:0 10px}}
+@media(max-width:1100px){#nav button{padding:0 10px}}
+@media(max-width:900px){.sheet table{min-width:760px} header .logo{margin-right:8px}}
 @media(max-width:671px){.list table{min-width:760px} .pages label,.pages>span.of{display:none} .pages>span{margin-right:auto} #status{padding:0 12px} .toolbar{flex-wrap:wrap} .toolbar>.search{flex:1 1 100%} .toolbar .inline{flex-wrap:wrap;min-width:0} .toolbar .inline select{max-width:none} .tile{flex-wrap:wrap} .tile .off+div{min-width:0} .setting{flex-wrap:wrap} #status:not(.bad){font-size:0;gap:0} #status.bad{white-space:nowrap} header{padding-left:8px} main{padding:16px 8px 24px} .head>div:first-child{min-width:100%}}
 body>footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;max-width:1312px;margin:0 auto;padding:0 16px 24px}
 .crumbs button,tr.open td>button.name{min-height:24px}
@@ -156,7 +159,7 @@ body>footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;max-widt
 <script>
 'use strict';
 const page=document.getElementById('page'),status=document.getElementById('status'),ask=document.getElementById('ask');
-let state=null,book=null,contract=null,view={tab:'bills'},seen=0,busy=0,queue=Promise.resolve();
+let state=null,book=null,contract=null,view={tab:'projects'},seen=0,busy=0,queue=Promise.resolve();
 // A row being added has a token until the phone gives it an id.
 const ids={},blank={};
 let tokens=0,store_kinds=null;
@@ -219,7 +222,7 @@ async function call(path,body){
   let answer;
   try{answer=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}
   catch(gone){status.textContent='Phone not reachable';status.className='bad';throw Object.assign(new Error('The phone cannot be reached. Is Use on PC still started in COBIT?'),{lost:true})}
-  status.textContent='Connected to the phone';status.className='';
+  status.textContent='Connected';status.className='';
   const data=await answer.json();
   if(answer.status===401){pair();throw Object.assign(new Error(data.error),{quiet:true})}
   if(!answer.ok)throw Object.assign(new Error(data.error),{code:answer.status});
@@ -255,7 +258,7 @@ function draw(){
   const typed=[...page.querySelectorAll('[data-key]')].filter(field=>field.value!==field.dataset.saved).map(field=>[real(field.dataset.key),field.value,field.classList.contains('bad')]);
   const here=document.activeElement,key=here&&here.dataset&&here.dataset.key,from=key&&here.selectionStart,to=key&&here.selectionEnd;
   shell();
-  page.replaceChildren(...(book?bill():contract?agreement():view.sheet&&state.sheets.some(one=>one.id===view.sheet)?needed(state.sheets.find(one=>one.id===view.sheet)):view.client&&state.clients.some(one=>one.id===view.client)?person(state.clients.find(one=>one.id===view.client)):view.list&&state.lists.some(list=>list.id===view.list)?items(state.lists.find(list=>list.id===view.list)):tabs()));
+  page.replaceChildren(...(book?bill():contract?agreement():view.sheet&&state.sheets.some(one=>one.id===view.sheet)?needed(state.sheets.find(one=>one.id===view.sheet)):view.project&&state.projects.some(one=>one.id===view.project)?project(state.projects.find(one=>one.id===view.project)):view.client&&state.clients.some(one=>one.id===view.client)?person(state.clients.find(one=>one.id===view.client)):view.list&&state.lists.some(list=>list.id===view.list)?items(state.lists.find(list=>list.id===view.list)):tabs()));
   const at=name=>page.querySelector('[data-key="'+CSS.escape(name)+'"]');
   for(const [name,value] of sent){const field=at(real(name));if(field)field.value=field.dataset.saved=value}
   for(const [name,value,bad] of typed){const field=at(name);if(field){field.value=value;field.classList.toggle('bad',bad)}}
@@ -274,6 +277,8 @@ function pair(){
 
 // Carbon's icons, 32 units square.
 const ICONS={
+  edit:'M2 26h28v2H2zM25.4 9c.8-.8.8-2 0-2.8l-3.6-3.6c-.8-.8-2-.8-2.8 0l-15 15V24h6.4zm-5-5L24 7.6l-3 3L17.4 7zM6 22v-3.6l10-10 3.6 3.6-10 10z',
+  check:'M13 24l-9-9 1.41-1.41L13 21.17 26.59 7.59 28 9 13 24z',
   add:'M17 15V8h-2v7H8v2h7v7h2v-7h7v-2z',
   download:'M26 24v4H6v-4H4v4a2 2 0 002 2h20a2 2 0 002-2v-4zM26 14l-1.41-1.41L17 20.17V2h-2v18.17l-7.59-7.58L6 14l10 10z',
   trash:'M12 12h2v12h-2zM18 12h2v12h-2zM4 6v2h2v20a2 2 0 002 2h16a2 2 0 002-2V8h2V6zm4 22V8h16v20zM12 2h8v2h-8z',
@@ -294,6 +299,13 @@ const icon=name=>drawn(ICONS[name]);
 const button=(name,look,run,mark)=>el('button',{class:'btn '+look,onclick:run},name,mark?icon(mark):null);
 const iconic=(name,mark,run,look,more)=>el('button',Object.assign({class:'btn icon '+(look||''),'aria-label':name,onclick:run},more),icon(mark));
 const remove=(name,key,run)=>iconic(name,'trash',run,'',{'data-key':key+'/x','data-saved':''});
+/** Details are only read until Edit is pressed, and again after Done. Leaving the page shuts them too. */
+const editor=()=>el('button',{class:'btn tertiary','data-key':'details/edit','data-saved':'',onclick:()=>{ui.edit=!ui.edit;draw();if(ui.edit){const first=page.querySelector('.details input:not([type=checkbox])');if(first)first.focus()}}},ui.edit?'Done':'Edit',icon(ui.edit?'check':'edit'));
+const details=node=>{
+  node.classList.add('details');
+  if(!ui.edit)for(const one of node.querySelectorAll('input,select,textarea')){if(one.matches('select,[type=checkbox]'))one.disabled=true;else{one.readOnly=true;one.placeholder='Not filled in'}}
+  return node;
+};
 /** The three dots that open an overflow menu. */
 const more=(name,key,choices)=>iconic(name,'more',event=>{event.stopPropagation();menu(event.currentTarget,choices)},'',{'aria-haspopup':'menu','aria-expanded':'false','data-key':key+'/more','data-saved':''});
 const labelled=(name,control,...after)=>el('label',{class:'item'},el('span',{},name),control,after);
@@ -308,7 +320,7 @@ const table=(look,widths,heads,body)=>el('div',{class:'scroll '+look},el('table'
 
 /** What is searched, sorted, ticked and paged in the list on show. */
 let ui;
-const fresh=()=>{ui={search:'',sort:'',down:false,page:0,size:20,picked:new Set(),year:null}};
+const fresh=()=>{ui={search:'',sort:'',down:false,page:0,size:20,picked:new Set(),year:null,edit:false}};
 fresh();
 const finder=hint=>{const input=el('input',{type:'text',placeholder:hint,'aria-label':hint,value:ui.search,'data-key':'search','data-saved':ui.search,autocomplete:'off'});
   input.addEventListener('input',()=>{ui.search=input.value;ui.page=0;ui.picked.clear();input.dataset.saved=input.value;draw()});
@@ -318,7 +330,7 @@ const finder=hint=>{const input=el('input',{type:'text',placeholder:hint,'aria-l
 function shell(){
   document.getElementById('clients').replaceChildren(...(state?state.clients.map(one=>el('option',{value:one.fields.name})):[]));
   document.getElementById('about').replaceChildren(...(state?['COBIT '+state.version+' \u00b7 Contractor Billing Tool \u00b7 Developed by ',el('a',{href:state.site,target:'_blank',rel:'noopener noreferrer'},state.developer),' \u00b7 ',el('a',{href:'mailto:'+state.mail},state.mail)]:[]));
-  document.getElementById('nav').replaceChildren(...(state?[['Bills','bills'],['Estimates','estimates'],['Contracts','contracts'],['Item lists','lists'],['Clients','clients'],['Material lists','materials'],['Contractor','profile']].map(([name,tab])=>
+  document.getElementById('nav').replaceChildren(...(state?[['Projects','projects'],['Estimates','estimates'],['Agreements','contracts'],['RA bills','bills'],['Clients','clients'],['My rate lists','lists'],['Materials needed','materials'],['Company profile','profile']].map(([name,tab])=>
     el('button',{'aria-current':view.tab===tab?'page':null,onclick:()=>go({tab})},name)):[]));
 }
 
@@ -354,12 +366,34 @@ function listing(it){
 const drop=(rows,act,done)=>{Promise.all(rows.map(one=>run({act,id:one.id}))).then(()=>{ui.picked.clear();draw();toast(done)})};
 const some=(count,one)=>count+' '+one+(count===1?'':'s');
 
-function newBill(estimate){
+/** The project something new is for. Choosing one fills in its work and client, unless something else was typed. */
+function inProject(chosen,work,client){
+  const pick=el('select',{},el('option',{value:''},'No project'),state.projects.map(one=>el('option',{value:one.id,selected:one.id===chosen},one.code+' \u00b7 '+one.name)));let was={name:'',client:''};
+  const fill=()=>{const now=state.projects.find(one=>one.id===pick.value)||{name:'',client:''};if(work.value===was.name)work.value=now.name;if(client.value===was.client)client.value=now.client;was=now};
+  pick.addEventListener('change',fill);fill();return pick;
+}
+/** Which project a document is filed under. */
+function filed(what,one){
+  const pick=el('select',{'data-key':'filed/'+one.id,'data-saved':one.project||'',onchange:()=>run({act:'file',what,id:one.id,project:pick.value})},el('option',{value:''},'No project'),state.projects.map(each=>el('option',{value:each.id,selected:each.id===one.project},each.code+' \u00b7 '+each.name)));
+  return labelled('Project',pick);
+}
+// A bill of a project whose agreement is COBIT's on the PC is made from that, so that it can go back there.
+const ofOffice=project=>project?state.contracts.filter(one=>one.office&&one.latest&&one.project===project):[];
+function officeBill(from){
+  const make=id=>{let made;act({act:'officeBill',id},answer=>{made=answer.id}).then(()=>go({tab:'bills',book:made})).catch(()=>{})};
+  if(from.length===1){make(from[0].id);return}
+  const which=el('select',{},from.map(one=>el('option',{value:one.id},one.work+' \u00b7 '+one.label)));
+  modal('RA bills','New bill',labelled('Agreement',which),['Cancel','secondary'],['Create bill','primary',()=>make(which.value)]);
+  return false;
+}
+function newBill(estimate,within){
+  if(!estimate&&ofOffice(within).length)return officeBill(ofOffice(within));
   const word=estimate?'estimate':'bill';
-  const work=el('input',{autocomplete:'off'}),client=el('input',{autocomplete:'off',list:'clients'}),kind=el('select',{},state.kinds.map(one=>el('option',{value:one.kind},one.name))),list=el('select',{},el('option',{value:''},state.lists.length?'Choose later':'No item lists yet'),state.lists.map((one,i)=>el('option',{value:one.id,selected:i===0},one.title)));
-  modal(estimate?'Estimates':'Bills','New '+word,grid(cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client)),...(estimate?[]:[cell(16,8,labelled('Type of bill',kind))]),cell(16,8,labelled('Rates from',list))),['Cancel','secondary'],['Create '+word,'primary',()=>{
+  const work=el('input',{autocomplete:'off'}),client=el('input',{autocomplete:'off',list:'clients'}),kind=el('select',{},state.kinds.map(one=>el('option',{value:one.kind},one.name))),list=el('select',{},el('option',{value:''},state.lists.length?'Choose later':'No rate lists yet'),state.lists.map((one,i)=>el('option',{value:one.id,selected:i===0},one.title))),of=inProject(within,work,client);
+  modal(estimate?'Estimates':'RA bills','New '+word,grid(cell(16,8,labelled('Project',of)),cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client)),...(estimate?[]:[cell(16,8,labelled('Type of bill',kind))]),cell(16,8,labelled('Rates from',list))),['Cancel','secondary'],['Create '+word,'primary',()=>{
+    if(!estimate&&ofOffice(of.value).length)return officeBill(ofOffice(of.value));
     const values={work:work.value.trim(),client:client.value.trim(),kind:estimate?'':kind.value},rates=list.value;let id;
-    act({act:'newBook',estimate:!!estimate},made=>{id=made.id}).then(async()=>{
+    act({act:'newBook',estimate:!!estimate,project:of.value},made=>{id=made.id}).then(async()=>{
       for(const [name,value] of Object.entries(values))if(value)await act({act:'bookField',id,field:name,value});
       if(rates)await act({act:'apply',id,list:rates});
       await go({tab:estimate?'estimates':'bills',book:id});
@@ -368,7 +402,7 @@ function newBill(estimate){
 }
 function newList(){
   const name=el('input',{autocomplete:'off'});
-  modal('Item lists','New item list',labelled('Name of the list',name),['Cancel','secondary'],['Create list','primary',()=>{
+  modal('My rate lists','New rate list',labelled('Name of the list',name),['Cancel','secondary'],['Create list','primary',()=>{
     const value=name.value.trim();let id;
     act({act:'newList'},made=>{id=made.id}).then(async()=>{if(value)await act({act:'listName',id,value});await go({tab:'lists',list:id})}).catch(()=>{});
   }]);
@@ -425,7 +459,7 @@ function measured(){
       if(from.size>20*1024*1024)throw new Error('That file is too large.');
       const file=await from.text(),found=await call('/api/do',{act:'checkMeasured',file});
       const facts=[['Project',found.code+' \u00b7 '+found.title],['Client',found.client],['Measurements',(found.name?found.name+' \u00b7 ':'')+some(found.rows,'measurement')+' of '+some(found.items,'item')],['Rates',found.rates],['Amount excluding taxes','\u20b9 '+found.total]];
-      modal('Site measurements',found.before?'Update '+found.before:'Make a bill',grid(...facts.filter(one=>one[1]).map(([name,value])=>cell(16,8,el('div',{class:'fact'},el('span',{},name),el('strong',{},value)))),found.note?cell(16,8,note(found.open?'warning':'info','Please note.',found.note)):null),['Cancel','secondary'],
+      modal('From site',found.before?'Update '+found.before:'Make a bill',grid(...facts.filter(one=>one[1]).map(([name,value])=>cell(16,8,el('div',{class:'fact'},el('span',{},name),el('strong',{},value)))),found.note?cell(16,8,note(found.open?'warning':'info','Please note.',found.note)):null),['Cancel','secondary'],
         [found.before?'Update '+found.before:'Make bill','primary',()=>{run({act:'measured',file},made=>{fresh();ui.year=null;view={tab:'bills',book:made.id};toast(found.before?found.before+' has the new measurements.':'Bill made from the measurements.')})}]);
     }catch(error){if(!error.quiet)question('Cannot be billed',error.message,['Close','secondary'])}
   }});
@@ -434,7 +468,7 @@ function measured(){
 
 const duplicate=list=>run({act:'duplicateList',id:list.id},made=>{fresh();view={tab:'lists',list:made.id};toast('New version made. '+list.title+' stays as it is.')});
 const dropBills=(rows,then)=>sure(rows.length===1?'Delete '+(rows[0].work||rows[0].label)+'?':'Delete '+some(rows.length,rows[0].estimate?'estimate':'bill')+'?','The measurements go too. This cannot be undone.','Delete',()=>{if(then)then();drop(rows,'deleteBook',some(rows.length,rows[0].estimate?'estimate':'bill')+' deleted')});
-const dropLists=(all,then)=>{const rows=all.filter(one=>!one.trade);if(!rows.length)return toast('Version 0 lists cannot be deleted. Turn the trade off under Contractor.',true);sure(rows.length===1?'Delete '+rows[0].title+'?':'Delete '+rows.length+' item lists?','Bills made with '+(rows.length===1?'it':'them')+' keep their rates. Other versions stay.','Delete',()=>{if(then)then();drop(rows,'deleteList',some(rows.length,'item list')+' deleted')})};
+const dropLists=(all,then)=>{const rows=all.filter(one=>!one.trade);if(!rows.length)return toast('Version 0 lists cannot be deleted. Turn the trade off under Company profile.',true);sure(rows.length===1?'Delete '+rows[0].title+'?':'Delete '+rows.length+' rate lists?','Bills made with '+(rows.length===1?'it':'them')+' keep their rates. Other versions stay.','Delete',()=>{if(then)then();drop(rows,'deleteList',some(rows.length,'rate list')+' deleted')})};
 
 /** One choice out of two, as Carbon's content switcher. */
 const either=(label,now,act,...names)=>el('div',{class:'switch',role:'group','aria-label':label},names.map(([name,on])=>el('button',{'aria-pressed':String(now===on),onclick:()=>{if(now!==on)run(act(on))}},name)));
@@ -462,6 +496,7 @@ function uploader(){
       await act({act:'logo',file:sheet.toDataURL('image/png').split(',')[1]});toast('The logo is on your bills from now on.');
     }catch(error){if(!error.quiet)wrong.textContent=error.message}
   };
+  if(!ui.edit)return el('div',{class:'upload'},el('strong',{},'Company logo'),state.logo?el('div',{},el('div',{class:'paper'},el('img',{src:'/logo?'+state.logo,alt:'Company logo'}))):el('p',{},'None yet'));
   const drop=el('button',{class:'drop','data-key':'logo/pick','data-saved':'',onclick:()=>pick.click(),
     ondragover:event=>{event.preventDefault();drop.classList.add('over')},ondragleave:()=>drop.classList.remove('over'),
     ondrop:event=>{event.preventDefault();drop.classList.remove('over');if(event.dataTransfer.files[0])take(event.dataTransfer.files[0])}},state.logo?'Drag a new picture here or click to replace it':'Drag your logo here or click to upload');
@@ -471,35 +506,36 @@ function uploader(){
 }
 
 function tabs(){
-  if(view.tab==='profile')return [el('div',{class:'stack'},el('div',{class:'head',style:'max-width:800px'},el('div',{},el('h1',{},'Contractor'),el('p',{},'Printed at the top of every bill. Leave out what you do not need.')),button('Restore','ghost',restore),button('Back up','tertiary',()=>fetched('/backup',''),'download')),
-    el('div',{class:'stack',style:'max-width:800px'},uploader(),grid(...state.profile.map(one=>cell(one.field==='name'||one.field==='address'?16:8,one.field==='name'||one.field==='address'?8:4,labelled(one.label,field('profile/'+one.field,one.value,input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'profile',field:one.field,value:input.value})))))),
-    el('fieldset',{class:'trades'},el('legend',{},'Trades, each with a version 0 item list'),state.trades.map(one=>{const box=el('input',{type:'checkbox','data-key':'trade/'+one.id,'data-saved':'on',onchange:()=>run({act:'trade',id:one.id,value:box.checked})});box.checked=one.on;return el('label',{},box,one.name)})),
-    labelled('Quotation terms and conditions, one on each line',(()=>{const box=termsBox({'data-key':'profile/terms','data-saved':state.terms});box.addEventListener('blur',()=>{if(box.value!==box.dataset.saved)store(Object.assign([box],{changed:box.dataset.key}),{act:'terms',value:box.value})});return box})()),el('h2',{},'Settings'),settings()))];
+  if(view.tab==='profile')return [el('div',{class:'stack'},el('div',{class:'head',style:'max-width:800px'},el('div',{},el('h1',{},'Company profile'),el('p',{},'Printed at the top of every bill. Leave out what you do not need.')),editor(),button('Restore','ghost',restore),button('Back up','tertiary',()=>fetched('/backup',''),'download')),
+    el('div',{class:'stack',style:'max-width:800px'},uploader(),details(grid(...state.profile.map(one=>cell(one.field==='name'||one.field==='address'?16:8,one.field==='name'||one.field==='address'?8:4,labelled(one.label,field('profile/'+one.field,one.value,input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'profile',field:one.field,value:input.value}))))))),
+    details(el('fieldset',{class:'trades'},el('legend',{},'Trades, each with a version 0 rate list'),state.trades.map(one=>{const box=el('input',{type:'checkbox','data-key':'trade/'+one.id,'data-saved':'on',onchange:()=>run({act:'trade',id:one.id,value:box.checked})});box.checked=one.on;return el('label',{},box,one.name)}))),
+    details(labelled('Quotation terms and conditions, one on each line',(()=>{const box=termsBox({'data-key':'profile/terms','data-saved':state.terms});box.addEventListener('blur',()=>{if(box.value!==box.dataset.saved)store(Object.assign([box],{changed:box.dataset.key}),{act:'terms',value:box.value})});return box})())),el('h2',{},'Settings'),settings()))];
+  if(view.tab==='projects')return projects();
   if(view.tab==='materials')return sheets();
   if(view.tab==='contracts')return contracts();
   if(view.tab==='clients')return clients();
   if(view.tab==='bills'||view.tab==='estimates')return books(view.tab==='estimates');
-  if(!state.lists.length)return [empty('Make your first item list','It holds your items of work and their rates. Bills take both from it.',button('New item list','primary',newList,'add'))];
-  return listing({title:'Item lists',about:'Items of work with their rates. A new version leaves the earlier one as it is. Version 0 has the usual items of a trade, without rates.',hint:'Search item lists',add:'New item list',make:newList,rows:state.lists,
+  if(!state.lists.length)return [empty('Make your first rate list','It holds your items of work and their rates. Bills take both from it.',button('New rate list','primary',newList,'add'))];
+  return listing({title:'My rate lists',about:'Items of work with their rates. A new version leaves the earlier one as it is. Version 0 has the usual items of a trade, without rates.',hint:'Search rate lists',add:'New rate list',make:newList,rows:state.lists,
     name:one=>one.title,words:one=>one.title,to:one=>({tab:'lists',list:one.id}),choices:one=>[...one.trade?[]:[['Export as quotation',()=>quotation(one)]],['New version',()=>duplicate(one)]],drop:rows=>dropLists(rows),
-    columns:[{name:'Name',wide:'auto',show:one=>one.name||'Item list',by:one=>one.name||'Item list'},{name:'Version',wide:'20%',show:one=>'v'+one.version,by:one=>+one.version},{name:'Items',wide:'20%',look:'n',show:one=>one.items.length,by:one=>one.items.length}]});
+    columns:[{name:'Name',wide:'auto',show:one=>one.name||'Rate list',by:one=>one.name||'Rate list'},{name:'Version',wide:'20%',show:one=>'v'+one.version,by:one=>+one.version},{name:'Items',wide:'20%',look:'n',show:one=>one.items.length,by:one=>one.items.length}]});
 }
 /** The bills or the estimates, of one financial year or of all. */
 function books(estimate){
     const all=state.books.filter(one=>one.estimate===estimate),years=[...new Set(all.map(one=>one.year).filter(Boolean))].sort().reverse(),year=ui.year===''||years.includes(ui.year)?ui.year:years[0]||'';
     if(estimate&&!all.length)return [empty('Make your first estimate','Price the work before it starts. When it does, the estimate can be made into a bill.',button('New estimate','primary',()=>newBill(true),'add'))];
-    const site=estimate?null:button('Site measurements','ghost',measured);
+    const site=estimate?null:button('From site','ghost',measured);
     const filter=years.length?el('select',{class:'year','aria-label':'Financial year','data-key':'year/','data-saved':year,onchange:event=>{ui.year=event.target.value;event.target.dataset.saved=event.target.value;ui.page=0;ui.picked.clear();draw()}},years.map(one=>el('option',{value:one,selected:one===year},'FY '+one)),el('option',{value:'',selected:!year},'All years')):null;
-    if(!all.length)return [state.lists.length?empty('Make your first bill','Measure the work, and the amounts follow from your rates.',button('New bill','primary',newBill,'add'))
-      :empty('Start with an item list','It holds your items of work and their rates. Bills take both from it.',button('New item list','primary',newList,'add')),...state.contracts.length?[el('div',{class:'empty'},el('p',{},'Has the site engineer sent you measurements?'),site)]:[]];
-    return listing({title:estimate?'Estimates':'Bills',about:estimate?'What the work is likely to cost, excluding taxes':'Measurement books and their amounts, excluding taxes',hint:estimate?'Search estimates':'Search bills',add:estimate?'New estimate':'New bill',make:()=>newBill(estimate),rows:all.filter(one=>!year||one.year===year),filter,extra:site,
-      name:one=>one.work||one.label,words:one=>[one.work,one.client,one.label,one.date,state.statuses[one.status]].join(' '),to:one=>({tab:estimate?'estimates':'bills',book:one.id}),choices:one=>estimate?[['Make a bill',()=>convert(one)],['Make a contract',()=>newContract(one)]]:[],drop:rows=>dropBills(rows),
+    if(!all.length)return [state.lists.length?empty('Make your first bill','Measure the work, and the amounts follow from your rates.',button('New bill','primary',()=>newBill(),'add'))
+      :empty('Start with a rate list','It holds your items of work and their rates. Bills take both from it.',button('New rate list','primary',newList,'add')),...state.contracts.length?[el('div',{class:'empty'},el('p',{},'Has the site engineer sent you measurements?'),site)]:[]];
+    return listing({title:estimate?'Estimates':'RA bills',about:estimate?'What the work is likely to cost, excluding taxes':'Measurement books and their amounts, excluding taxes',hint:estimate?'Search estimates':'Search bills',add:estimate?'New estimate':'New bill',make:()=>newBill(estimate),rows:all.filter(one=>!year||one.year===year),filter,extra:site,
+      name:one=>one.work||one.label,words:one=>[one.work,one.client,one.label,one.date,state.statuses[one.status]].join(' '),to:one=>({tab:estimate?'estimates':'bills',book:one.id}),choices:one=>estimate?[['Make a bill',()=>convert(one)],['Make an agreement',()=>newContract(one)]]:[],drop:rows=>dropBills(rows),
       columns:[{name:'Work',wide:'auto',show:one=>one.work||one.label,by:one=>one.work||one.label},{name:'Client',wide:'18%',show:one=>one.client,by:one=>one.client},
         {name:estimate?'Estimate':'Bill',wide:'13%',show:one=>one.label,by:one=>String(one.number)},{name:'Date',wide:'12%',show:one=>one.date,by:one=>Date.parse(one.date)||0},
         {name:'Status',wide:'15%',show:one=>state_tag(one),by:one=>Object.keys(state.statuses).indexOf(one.status)},
         {name:'Amount',wide:'22%',look:'n',strong:true,show:one=>[one.open?el('span',{class:'tag'},one.open+(estimate?' not priced':' not billed')):null,'₹ '+one.total],by:one=>parseFloat(String(one.total).replace(/,/g,'').replace('−','-'))||0}]});
 }
-const state_tag=one=>el('span',{class:'tag '+one.status},state.statuses[one.status]);
+const state_tag=one=>el('span',{class:'tag '+one.status},state.statuses[one.status]||state.projectStatuses[one.status]);
 
 /** A field that is stored when it is left. */
 function field(key,value,save,props){
@@ -539,13 +575,13 @@ function addItems(id,from,left){
 }
 
 function bill(){
-  const id=book.id,estimate=book.estimate,locked=book.status==='final',word=estimate?'Estimate':'Bill';
+  const id=book.id,estimate=book.estimate,locked=book.status==='final'||book.taken,word=estimate?'Estimate':'Bill';
   const text=(name,hint,type)=>labelled(hint,field('bill/'+name,book[name],input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'bookField',id,field:name,value:input.value}),{type:type||'text',list:name==='client'?'clients':null}));
   const list=el('select',{onchange:()=>{if(list.value)run({act:'apply',id,list:list.value},done=>toast(done.missing?done.missing+(done.missing===1?' item has':' items have')+' no rate in '+done.title+' and kept the old one.':'Rates of '+done.title+' applied.'))}},
     state.lists.some(one=>one.id===book.list)?null:el('option',{value:''},book.rates||'Choose rates'),state.lists.map(one=>el('option',{value:one.id,selected:one.id===book.list},one.title)));
   const kind=el('select',{onchange:()=>run({act:'bookField',id,field:'kind',value:kind.value})},state.kinds.map(one=>el('option',{value:one.kind,selected:one.kind===book.kind},one.name)));
   const stage=el('select',{class:'state','aria-label':'Status',onchange:()=>run({act:'status',id,value:stage.value})},Object.entries(state.statuses).map(([key,name])=>el('option',{value:key,selected:key===book.status},name)));
-  const from=state.lists.find(one=>one.id===book.list),left=from?from.items.filter(item=>!book.entries.some(entry=>entry.key===item.key)):[];
+  const from=book.office||state.lists.find(one=>one.id===book.list),left=from?from.items.filter(item=>!book.entries.some(entry=>entry.key===item.key)):[];
   const adding=button('Add items','primary',()=>addItems(id,from,left),'add');adding.disabled=!left.length;
   const correct=()=>{let copy;act({act:'correct',id},made=>{copy=made.id}).then(()=>go({tab:view.tab,book:copy})).then(()=>toast('Correction copy made. The original stays as it is.')).catch(()=>{})};
   const body=el('tbody'),size=book.imperial?' (ft in)':' (m)';
@@ -569,22 +605,24 @@ function bill(){
       if(why.length)body.append(el('tr',{class:'why '+(row.change?'mark':'')},el('td',{}),el('td',{colspan:8},why)));
     }
   });
+  if(book.office){list.replaceChildren(el('option',{},book.rates));list.disabled=true}
   const rates=labelled('Rates from',list);rates.classList.add('inline');
   const net=el('select',{onchange:()=>run({act:'bookField',id,field:'net',value:net.value})},el('option',{value:'yes',selected:book.net},'All work, less earlier bills'),el('option',{value:'no',selected:!book.net},'New work only'));
   const measured=book.follows?labelled('Measured',net):null;if(measured)measured.classList.add('inline');
   const stack=el('div',{class:'stack'},
-    headed(estimate?'Estimates':'Bills',view.tab,book.work||book.label,stage,button('Download PDF','tertiary',pdf,'download'),button('Share on WhatsApp','tertiary',whatsapp,'arrow'),estimate?button('Make bill','primary',()=>convert(book),'add'):null,
-      more('Options for this '+word.toLowerCase(),'bill',[...estimate?[['Make a contract',()=>newContract(book)]]:[],...!estimate&&book.imperial&&!locked?[['Round up sizes',()=>rounding(book)]]:[],...book.correction?[]:[['Correction copy',correct]],['Delete '+word.toLowerCase(),()=>dropBills([book],()=>{fresh();view={tab:view.tab}}),true]])),
-    locked?note('info','Finalised.','To edit it, set its status back to '+state.statuses.draft+' or '+state.statuses.processing+'.'):null,
+    headed(estimate?'Estimates':'RA bills',view.tab,book.work||book.label,locked?null:editor(),stage,button('Download PDF','tertiary',pdf,'download'),button('Share on WhatsApp','tertiary',whatsapp,'arrow'),estimate?button('Make bill','primary',()=>convert(book),'add'):null,
+      more('Options for this '+word.toLowerCase(),'bill',[...estimate?[['Make an agreement',()=>newContract(book)]]:[],...!estimate&&!book.office&&book.imperial&&!locked?[['Round up sizes',()=>rounding(book)]]:[],...book.correction?[]:[['Correction copy',correct]],['Delete '+word.toLowerCase(),()=>dropBills([book],()=>{fresh();view={tab:view.tab}}),true]])),
+    book.office?note('info','Office.',(book.office.state||'Not sent to the office yet')+(book.taken?'':'. Send it from the phone.')):null,
+    locked&&!book.taken?note('info','Finalised.','To edit it, set its status back to '+state.statuses.draft+' or '+state.statuses.processing+'.'):null,
     book.correction?note('warning','Correction copy of '+book.of+'.',some(book.changes,'change')+', highlighted with the original under each.'):null,
-    grid(cell(estimate?6:5,8,text('work','Name of work')),cell(estimate?5:3,4,text('client','Client')),estimate?null:cell(3,4,labelled('Type of bill',kind)),cell(2,4,text('number',word+' no.')),cell(3,4,text('date',word+' date','date'))),
+    details(grid(cell(16,8,filed('book',book)),cell(estimate?6:5,8,text('work','Name of work')),cell(estimate?5:3,4,text('client','Client')),estimate?null:cell(3,4,labelled('Type of bill',kind)),cell(2,4,text('number',word+' no.')),cell(3,4,text('date',word+' date','date')))),
     book.shrunk?note('warning','Check the quantities.',book.shrunk):null,
     book.waiting?note('warning','Not subtracted.','Not finalised yet: '+book.waiting+'.'):null,
     book.earlier?note('info','Earlier bills.','What was billed before is subtracted: '+book.earlier+'.'):null,
     book.open?note('warning',some(book.open,'item')+(estimate?' not priced.':' not billed.'),'Check the rate and the measurements.'):null,
     el('div',{class:'table'},el('div',{class:'toolbar free'},rates,measured,adding),
       book.entries.length?table('sheet',['4%','auto','8%','12%','12%','12%','12%','14%','40px'],[['Sl'],['Description'],['Nos','n'],['Length'+size,'n'],['Breadth'+size,'n'],['Height'+size,'n'],['Quantity','n'],['Amount','n'],['','x']],body)
-        :empty('No items yet',from?'Add the items of work you measured.':'Choose an item list under Rates from first.',null)),
+        :empty('No items yet',from?'Add the items of work you measured.':'Choose a rate list under Rates from first.',null)),
     el('div',{class:'tile'},el('p',{},book.from?'From '+book.from+'. ':'','Financial year '+book.year+'. GST and other taxes are not included.'),
       el('div',{class:'off'},labelled('Discount %',field('bill/discount',book.discount,input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'bookField',id,field:'discount',value:input.value}),{inputmode:'decimal',placeholder:'0',class:'discount'}))),
       el('div',{},el('p',{},book.discount?'\u20b9 '+book.gross+' less \u20b9 '+book.less:estimate?'Estimated, excluding taxes':'Total excluding taxes'),el('b',{},'₹ '+book.total),book.discount?el('p',{},'Net, excluding taxes'):null)));
@@ -606,12 +644,12 @@ function rounding(book){
 
 const dropSheets=(rows,then)=>sure(rows.length===1?'Delete '+(rows[0].work||rows[0].label)+'?':'Delete '+some(rows.length,'material list')+'?','This cannot be undone.','Delete',()=>{if(then)then();drop(rows,'deleteSheet',some(rows.length,'material list')+' deleted')});
 /** Makes a list, for the work and client of a contract if there is one. */
-async function newSheet(from){
+async function newSheet(from,within){
   try{store_kinds=store_kinds||await call('/api/materials')}catch(error){return}
-  const work=el('input',{autocomplete:'off',value:from?from.title:''}),client=el('input',{autocomplete:'off',list:'clients'}),trade=el('select',{},store_kinds.trades.map(one=>el('option',{value:one.id},one.name)));
-  modal('Materials','New material list',grid(...(from?[]:[cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client))]),cell(16,8,labelled('Trade',trade))),['Cancel','secondary'],['Create list','primary',()=>{
+  const work=el('input',{autocomplete:'off',value:from?from.title:''}),client=el('input',{autocomplete:'off',list:'clients'}),of=inProject(within,work,client),trade=el('select',{},store_kinds.trades.map(one=>el('option',{value:one.id},one.name)));
+  modal('Materials','New material list',grid(...(from?[]:[cell(16,8,labelled('Project',of)),cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client))]),cell(16,8,labelled('Trade',trade))),['Cancel','secondary'],['Create list','primary',()=>{
     const values={work:work.value.trim(),client:client.value.trim()};let id;
-    act({act:'newSheet',contract:from?from.id:''},made=>{id=made.id}).then(async()=>{
+    act({act:'newSheet',contract:from?from.id:'',project:from?'':of.value},made=>{id=made.id}).then(async()=>{
       if(!from)for(const [name,value] of Object.entries(values))if(value)await act({act:'sheetField',id,field:name,value});
       await go({tab:'materials',sheet:id});tickMaterials(id,store_kinds.trades.find(one=>one.id===trade.value));
     }).catch(()=>{});
@@ -627,7 +665,7 @@ function tickMaterials(id,trade){
 }
 function sheets(){
   if(!state.sheets.length)return [empty('Make your first material list','Choose a trade and tick what the work needs. Sizes, grades and makes are there to choose from.',button('New material list','primary',()=>newSheet(),'add'))];
-  return listing({title:'Material lists',about:'What a job needs, with sizes, grades and makes, for the client or their engineer',hint:'Search material lists',add:'New list',make:()=>newSheet(),rows:state.sheets,name:one=>one.work||one.label,words:one=>[one.work,one.client,one.label,one.trade,...one.lines.map(line=>line.name)].join(' '),
+  return listing({title:'Materials needed',about:'What a job needs, with sizes, grades and makes, for the client or their engineer',hint:'Search material lists',add:'New list',make:()=>newSheet(),rows:state.sheets,name:one=>one.work||one.label,words:one=>[one.work,one.client,one.label,one.trade,...one.lines.map(line=>line.name)].join(' '),
     to:one=>({tab:'materials',sheet:one.id}),choices:()=>[],drop:rows=>dropSheets(rows),
     columns:[{name:'Work',wide:'auto',show:one=>one.work||one.label,by:one=>one.work||one.label},{name:'Client',wide:'20%',show:one=>one.client,by:one=>one.client},{name:'Trade',wide:'20%',show:one=>one.trade,by:one=>one.trade},{name:'List',wide:'14%',show:one=>one.label,by:one=>+one.number||0},{name:'Date',wide:'12%',show:one=>one.day,by:one=>Date.parse(one.date)||0},{name:'Materials',wide:'10%',look:'n',show:one=>one.lines.length,by:one=>one.lines.length}]});
 }
@@ -648,11 +686,53 @@ function needed(one){
   const body=el('tbody',{},one.lines.map((line,n)=>{const open=()=>material(id,line);return el('tr',{class:'open',onclick:open},el('td',{},n+1),el('td',{},el('button',{class:'name','data-key':line.key+'/open','data-saved':'',onclick:event=>{event.stopPropagation();open()}},line.name)),el('td',{},line.about),el('td',{},[line.make,line.model].filter(Boolean).join(', ')||'Not chosen'),el('td',{class:'n'},line.quantity),el('td',{},line.unit),
     el('td',{class:'x'},more('Options for '+line.name,line.key,[['Edit',open],['Another size',()=>run({act:'sheetAgain',id,key:line.key})],['Remove',()=>run({act:'deleteSheetLine',id,key:line.key}),true]])))}));
   const from=labelled('Trade',trade);from.classList.add('inline');
-  return [el('div',{class:'stack'},headed('Material lists','materials',one.work||one.label,button('Download PDF','tertiary',get,'download'),button('Share on WhatsApp','tertiary',async()=>{const file=await get();if(file)send(file)},'arrow'),more('Options for this list','sheet',[['Delete list',()=>dropSheets([one],()=>{fresh();view={tab:'materials'}}),true]])),
-    grid(cell(6,8,text('work','Name of work')),cell(5,4,text('client','Client')),cell(2,4,text('number','List no.')),cell(3,4,text('date','Date','date'))),
+  return [el('div',{class:'stack'},headed('Materials needed','materials',one.work||one.label,editor(),button('Download PDF','tertiary',get,'download'),button('Share on WhatsApp','tertiary',async()=>{const file=await get();if(file)send(file)},'arrow'),more('Options for this list','sheet',[['Delete list',()=>dropSheets([one],()=>{fresh();view={tab:'materials'}}),true]])),
+    details(grid(cell(16,8,filed('sheet',one)),cell(6,8,text('work','Name of work')),cell(5,4,text('client','Client')),cell(2,4,text('number','List no.')),cell(3,4,text('date','Date','date')))),
     el('div',{class:'table'},el('div',{class:'toolbar free'},from,button('Another material','ghost',()=>material(id,{name:'',unit:'Nos',quantity:'',make:'',model:'',note:'',specs:[],standard:'',kind:''})),button('Add materials','primary',()=>tickMaterials(id,store_kinds.trades.find(each=>each.id===trade.value)),'add')),
       one.lines.length?table('sheet',['5%','22%','auto','20%','10%','8%','40px'],[['Sl'],['Material'],['Specification'],['Make and model'],['Quantity','n'],['Unit'],['','x']],body):empty('No materials yet','Choose the trade and add what the work needs.',null)),
     el('p',{},'Makes are common ones to choose from, not recommendations. The PDF asks for the make stated or of equal quality.'))];
+}
+
+// Projects
+
+const inside=one=>[...state.books.filter(paper=>paper.estimate),...state.contracts.filter(paper=>paper.latest),...state.books.filter(paper=>!paper.estimate)].filter(paper=>paper.project===one.id);
+function newProject(){
+  const inputs=state.projectFields.map(one=>[one.field,el('input',{autocomplete:'off',list:one.field==='client'?'clients':null}),one.label]);
+  modal('Projects','New project',grid(...inputs.map(([,input,label])=>cell(16,8,labelled(label,input)))),['Cancel','secondary'],['Create project','primary',()=>{
+    if(!inputs[0][1].value.trim()){toast('A project needs a name.',true);return false}
+    let id;act({act:'project',fields:Object.fromEntries(inputs.map(([name,input])=>[name,input.value]))},made=>{id=made.id}).then(()=>go({tab:'projects',project:id})).catch(()=>{});
+  }]);
+}
+const dropProjects=(rows,then)=>sure(rows.length===1?'Delete '+rows[0].name+'?':'Delete '+rows.length+' projects?','Their estimates, agreements, bills and material lists stay, under no project.','Delete',()=>{if(then)then();drop(rows,'deleteProject',some(rows.length,'project')+' deleted')});
+const worth=text=>parseFloat(String(text).replace(/,/g,''))||0;
+const figures=(name,wide,of)=>({name,wide,look:'n',show:one=>one[of]?(of==='balance'&&one.over?'Over by ':'')+'\u20b9 '+one[of]:'',by:one=>(of==='balance'&&one.over?-1:1)*worth(one[of])});
+function projects(){
+  if(!state.projects.length)return [empty('Add your first project','Its estimates, agreements, bills and material lists are then kept together.',button('New project','primary',newProject,'add'))];
+  return listing({title:'Projects',about:'Each job, with the value of its agreement and what is billed so far',hint:'Search projects',add:'New project',make:newProject,rows:state.projects,name:one=>one.name,words:one=>[one.name,one.client,one.site,one.code,state.projectStatuses[one.status]].join(' '),
+    to:one=>({tab:'projects',project:one.id}),choices:()=>[],drop:rows=>dropProjects(rows),
+    columns:[{name:'Project',wide:'auto',show:one=>one.name,by:one=>one.name},{name:'Client',wide:'17%',show:one=>one.client,by:one=>one.client},{name:'Code',wide:'9%',show:one=>one.code,by:one=>one.code},{name:'Status',wide:'12%',show:state_tag,by:one=>one.status},
+      figures('Agreement value','15%','value'),figures('Billed','13%','billed'),figures('Balance','16%','balance')]});
+}
+function project(one){
+  const row=(paper,open,about,value,last)=>el('tr',{class:'open',onclick:open},el('td',{},el('button',{class:'name',onclick:event=>{event.stopPropagation();open()}},paper.work||paper.label)),el('td',{},paper.label),el('td',{},paper.day||paper.date),el('td',{},about),el('td',{class:'n sum'},value),last);
+  const heads=[['Work'],['Document'],['Date'],['Status'],['Amount','n']];
+  // Made before there were projects: offered, and put in only once that is agreed to.
+  const maybe=[...state.books.filter(paper=>paper.fits===one.id).map(paper=>({paper,what:'book',to:{tab:paper.estimate?'estimates':'bills',book:paper.id},about:state_tag(paper),value:'\u20b9 '+paper.total})),
+    ...state.sheets.filter(paper=>paper.fits===one.id).map(paper=>({paper,what:'sheet',to:{tab:'materials',sheet:paper.id},about:paper.trade,value:some(paper.lines.length,'material')}))];
+  const put=(all,project)=>{for(const {paper,what} of all)run({act:'file',what,id:paper.id,project})};
+  const small=(name,say,all,project)=>el('button',{class:'btn ghost','aria-label':say,onclick:event=>{event.stopPropagation();put(all,project)}},name);
+  const stage=el('select',{class:'state','aria-label':'Status',onchange:()=>run({act:'projectStatus',id:one.id,value:stage.value})},Object.entries(state.projectStatuses).map(([key,name])=>el('option',{value:key,selected:key===one.status},name)));
+  const fact=(name,value,bad)=>cell(5,8,el('div',{class:'fact'},el('span',{},name),el('strong',{class:bad?'bad':''},value)));
+  const body=el('tbody',{},inside(one).map(paper=>row(paper,()=>go(paper.type?{tab:'contracts',contract:paper.id}:{tab:paper.estimate?'estimates':'bills',book:paper.id}),state_tag(paper),paper.total?'\u20b9 '+paper.total:'')),
+    state.sheets.filter(paper=>paper.project===one.id).map(paper=>row(paper,()=>go({tab:'materials',sheet:paper.id}),paper.trade,some(paper.lines.length,'material'))));
+  return [el('div',{class:'stack'},headed('Projects','projects',one.name,stage,one.linked?null:editor(),button('Estimate','ghost',()=>newBill(true,one.id),'add'),button('Agreement','ghost',()=>newContract(null,one.id),'add'),button('Material list','ghost',()=>newSheet(null,one.id),'add'),button('New bill','primary',()=>newBill(false,one.id),'add'),more('Options for this project','project',[['Delete project',()=>dropProjects([one],()=>{fresh();view={tab:'projects'}}),true]])),
+    el('p',{},'Our code '+one.code),
+    details(grid(...state.projectFields.map(({field:name,label})=>cell(name==='name'?6:5,name==='name'?8:4,labelled(label,field('project/'+name,one.fields[name],input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'project',id:one.id,fields:{[name]:input.value}}),{list:name==='client'?'clients':null})))))),
+    grid(fact('Agreement value',one.value?'\u20b9 '+one.value:'Not known'),fact('Billed so far','\u20b9 '+one.billed),one.balance?fact(one.over?'Billed over the agreement':'Balance','\u20b9 '+one.balance,one.over):null),
+    one.note?el('p',{},one.note):null,
+    body.children.length?el('div',{class:'table'},table('list',['auto','20%','14%','16%','18%'],heads,body)):empty('Nothing in this project yet','Make an estimate, an agreement, a bill or a material list for it.',null),
+    maybe.length?el('div',{class:'table'},el('div',{class:'head'},el('h2',{},'May belong here'),maybe.length>1?button('Add all','tertiary',()=>put(maybe,one.id)):null),
+      table('list',['auto','15%','12%','15%','15%','19%'],[...heads,['','n']],el('tbody',{},maybe.map(it=>row(it.paper,()=>go(it.to),it.about,it.value,el('td',{class:'n'},small('Not here','Put '+it.paper.label+' in no project',[it],''),small('Add','Add '+it.paper.label+' to this project',[it],one.id))))))):null)];
 }
 
 // Clients
@@ -665,7 +745,7 @@ function newClient(){
     run({act:'client',fields:Object.fromEntries(inputs.map(([name,input])=>[name,input.value]))},()=>toast('Client added.'));
   }]);
 }
-const dropClients=(rows,then)=>sure(rows.length===1?'Delete '+rows[0].fields.name+'?':'Delete '+rows.length+' clients?','Their bills, estimates and contracts stay, with the name on them.','Delete',()=>{if(then)then();drop(rows,'deleteClient',some(rows.length,'client')+' deleted')});
+const dropClients=(rows,then)=>sure(rows.length===1?'Delete '+rows[0].fields.name+'?':'Delete '+rows.length+' clients?','Their projects, bills, estimates and agreements stay, with the name on them.','Delete',()=>{if(then)then();drop(rows,'deleteClient',some(rows.length,'client')+' deleted')});
 const madeFor=one=>[...state.books,...state.contracts].filter(paper=>paper.clientId===one.id);
 function clients(){
   if(!state.clients.length)return [empty('Add your first client','Their name, address and GSTIN then go on what you make for them.',button('New client','primary',newClient,'add'))];
@@ -680,52 +760,53 @@ function person(one){
     const open=()=>go(paper.type?{tab:'contracts',contract:paper.id}:{tab:paper.estimate?'estimates':'bills',book:paper.id});
     return el('tr',{class:'open',onclick:open},el('td',{},el('button',{class:'name',onclick:event=>{event.stopPropagation();open()}},paper.work||paper.label)),el('td',{},paper.label),el('td',{},paper.date),el('td',{},state_tag(paper)),el('td',{class:'n sum'},paper.total?'\u20b9 '+paper.total:''));
   }));
-  return [el('div',{class:'stack'},headed('Clients','clients',one.fields.name,more('Options for this client','client',[['Delete client',()=>dropClients([one],()=>{fresh();view={tab:'clients'}}),true]])),
-    grid(...state.clientFields.map(({field:name,label})=>cell(name==='address'?8:4,4,labelled(label,field('client/'+name,one.fields[name],input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'client',id:one.id,fields:{[name]:input.value}})))))),
-    papers.length?el('div',{class:'table'},table('list',['auto','20%','14%','16%','18%'],[['Work'],['Document'],['Date'],['Status'],['Amount','n']],body)):empty('Nothing made for this client yet','Choose them as the client of a bill, an estimate or a contract.',null))];
+  return [el('div',{class:'stack'},headed('Clients','clients',one.fields.name,editor(),more('Options for this client','client',[['Delete client',()=>dropClients([one],()=>{fresh();view={tab:'clients'}}),true]])),
+    details(grid(...state.clientFields.map(({field:name,label})=>cell(name==='address'?8:4,4,labelled(label,field('client/'+name,one.fields[name],input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'client',id:one.id,fields:{[name]:input.value}}))))))),
+    papers.length?el('div',{class:'table'},table('list',['auto','20%','14%','16%','18%'],[['Work'],['Document'],['Date'],['Status'],['Amount','n']],body)):empty('Nothing made for this client yet','Choose them as the client of a bill, an estimate or an agreement.',null))];
 }
 
 // Contracts
 
 /** The usual materials and terms of a type, with the work of an estimate if there is one. */
-function newContract(estimate){
-  const type=el('select',{},state.types.map(one=>el('option',{value:one.type},one.name))),work=el('input',{autocomplete:'off'}),client=el('input',{autocomplete:'off',list:'clients'});
-  modal(estimate?estimate.label:'Contracts',estimate?'Make a contract':'New contract',grid(cell(16,8,labelled('Type of contract',type)),...(estimate?[]:[cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client))])),['Cancel','secondary'],['Create contract','primary',()=>{
+function newContract(estimate,within){
+  const type=el('select',{},state.types.map(one=>el('option',{value:one.type},one.name))),work=el('input',{autocomplete:'off'}),client=el('input',{autocomplete:'off',list:'clients'}),of=inProject(within,work,client);
+  modal(estimate?estimate.label:'Agreements',estimate?'Make an agreement':'New agreement',grid(cell(16,8,labelled('Type of agreement',type)),...(estimate?[]:[cell(16,8,labelled('Project',of)),cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client))])),['Cancel','secondary'],['Create agreement','primary',()=>{
     const values={work:work.value.trim(),client:client.value.trim()};let id;
-    act({act:'newContract',type:type.value,estimate:estimate?estimate.id:''},made=>{id=made.id}).then(async()=>{
+    act({act:'newContract',type:type.value,estimate:estimate?estimate.id:'',project:estimate?'':of.value},made=>{id=made.id}).then(async()=>{
       for(const [name,value] of Object.entries(values))if(value)await act({act:'contractField',id,field:name,value});
       await go({tab:'contracts',contract:id});
     }).catch(()=>{});
   }]);
 }
-const dropContracts=(rows,then)=>sure(rows.length===1?'Delete '+rows[0].label+'?':'Delete '+rows.length+' contracts?','Only the version shown goes. Other versions stay. This cannot be undone.','Delete',()=>{if(then)then();drop(rows,'deleteContract',some(rows.length,'contract')+' deleted')});
+const dropContracts=(rows,then)=>sure(rows.length===1?'Delete '+rows[0].label+'?':'Delete '+rows.length+' agreements?','Only the version shown goes. Other versions stay. This cannot be undone.','Delete',()=>{if(then)then();drop(rows,'deleteContract',some(rows.length,'contract')+' deleted')});
 const nextVersion=one=>{let id;act({act:'nextVersion',id:one.id},made=>{id=made.id}).then(()=>go({tab:'contracts',contract:id,level:view.level})).then(()=>toast(contract.label+' made. '+one.label+' stays as it is.')).catch(()=>{})};
 function contracts(){
   const rows=state.contracts.filter(one=>one.latest);
-  if(!rows.length)return [empty('Make your first contract','Choose a type, and the usual materials and terms are filled in for you to edit.',button('New contract','primary',()=>newContract(),'add'))];
-  return listing({title:'Contracts',about:'The latest version of each. Earlier ones are kept inside it.',hint:'Search contracts',add:'New contract',make:()=>newContract(),rows,name:one=>one.work,words:one=>[one.work,one.client,one.label,one.type,one.date,state.statuses[one.status]].join(' '),
-    to:one=>({tab:'contracts',contract:one.id}),choices:one=>[['New version',()=>nextVersion(one)]],drop:rows=>dropContracts(rows),
-    columns:[{name:'Work',wide:'auto',show:one=>one.work,by:one=>one.work},{name:'Client',wide:'16%',show:one=>one.client,by:one=>one.client},{name:'Type',wide:'19%',show:one=>one.type,by:one=>one.type},{name:'Contract',wide:'13%',show:one=>one.label,by:one=>one.label},
+  if(!rows.length)return [empty('Make your first agreement','Choose a type, and the usual materials and terms are filled in for you to edit.',button('New agreement','primary',()=>newContract(),'add'))];
+  return listing({title:'Agreements',about:'The latest version of each. Earlier ones are kept inside it.',hint:'Search agreements',add:'New agreement',make:()=>newContract(),rows,name:one=>one.work,words:one=>[one.work,one.client,one.label,one.type,one.date,state.statuses[one.status]].join(' '),
+    to:one=>({tab:'contracts',contract:one.id}),choices:one=>one.office?[]:[['New version',()=>nextVersion(one)]],drop:rows=>dropContracts(rows),
+    columns:[{name:'Work',wide:'auto',show:one=>one.work,by:one=>one.work},{name:'Client',wide:'16%',show:one=>one.client,by:one=>one.client},{name:'Type',wide:'19%',show:one=>one.type,by:one=>one.type},{name:'Agreement',wide:'13%',show:one=>one.label,by:one=>one.label},
       {name:'Status',wide:'14%',show:state_tag,by:one=>Object.keys(state.statuses).indexOf(one.status)},{name:'Value',wide:'15%',look:'n',strong:true,show:one=>one.total?'\u20b9 '+one.total:'',by:one=>parseFloat(one.total.replace(/,/g,''))||0}]});
 }
 function agreement(){
   const id=contract.id,locked=contract.status==='final',level=view.level||0;
   const stage=el('select',{class:'state','aria-label':'Status',onchange:()=>run({act:'contractStatus',id,value:stage.value})},Object.entries(state.statuses).map(([key,name])=>el('option',{value:key,selected:key===contract.status},name)));
+  if(contract.office)stage.disabled=true;
   const version=el('select',{class:'state','aria-label':'Version',onchange:()=>go({tab:'contracts',contract:version.value,level})},contract.versions.map(one=>el('option',{value:one.id,selected:one.id===id},'Version '+one.version)));
   const share=async()=>{const file=await get();if(file)send(file)},get=()=>printed('/contract?id='+encodeURIComponent(id),contract.file);
-  const tabs=el('div',{class:'tabs',role:'tablist','aria-label':'Levels'},state.levels.map((name,i)=>el('button',{role:'tab','aria-selected':String(i===level),tabindex:i===level?0:-1,'data-key':'level/'+i,'data-saved':'',onclick:()=>{view.level=i;draw()},
-    onkeydown:event=>{const step={ArrowRight:1,ArrowLeft:-1}[event.key];if(step){const to=(i+step+4)%4;view.level=to;draw();page.querySelector('[data-key="level/'+to+'"]').focus()}}},(i+1)+'  '+name)));
+  const tabs=el('div',{class:'tabs',role:'tablist','aria-label':'Levels'},state.levels.map((name,i)=>el('button',{role:'tab','aria-selected':String(i===level),tabindex:i===level?0:-1,'data-key':'level/'+i,'data-saved':'',onclick:()=>{view.level=i;ui.edit=false;draw()},
+    onkeydown:event=>{const step={ArrowRight:1,ArrowLeft:-1}[event.key];if(step){const to=(i+step+4)%4;view.level=to;ui.edit=false;draw();page.querySelector('[data-key="level/'+to+'"]').focus()}}},(i+1)+'  '+name)));
   const part=el('div',{role:'tabpanel','aria-label':state.levels[level]},[parties,schedule,supplies,terms][level](id));
   if(locked)for(const one of part.querySelectorAll('input,select,textarea,button'))one.disabled=true;
-  return [el('div',{class:'stack'},headed('Contracts','contracts',contract.title,contract.versions.length>1?version:null,stage,button('Download PDF','tertiary',get,'download'),button('Share on WhatsApp','tertiary',share,'arrow'),locked?button('Rate list for site','tertiary',()=>fetched('/ratelist?id='+encodeURIComponent(id),''),'download'):null,button('New version','primary',()=>nextVersion(contract),'copy'),
-      more('Options for this contract','contract',[['Material list',()=>newSheet(contract)],['Delete this version',()=>dropContracts([contract],()=>{fresh();view={tab:'contracts'}}),true]])),
-    el('p',{},contract.label+' \u00b7 Project code '+contract.code+' \u00b7 '+contract.type+(contract.from?' \u00b7 from '+contract.from:'')+(contract.changes?' \u00b7 changes '+contract.changes:'')),
-    locked?note('info','Finalised.','Make a new version to change it, or set its status back.'):null,tabs,part)];
+  return [el('div',{class:'stack'},headed('Agreements','contracts',contract.title,locked||level?null:editor(),contract.versions.length>1?version:null,stage,button('Download PDF','tertiary',get,'download'),button('Share on WhatsApp','tertiary',share,'arrow'),locked?button('Rate list for site','tertiary',()=>fetched('/ratelist?id='+encodeURIComponent(id),''),'download'):null,contract.office?null:button('New version','primary',()=>nextVersion(contract),'copy'),
+      more('Options for this agreement','contract',[['Material list',()=>newSheet(contract)],['Delete this version',()=>dropContracts([contract],()=>{fresh();view={tab:'contracts'}}),true]])),
+    el('p',{},contract.label+' \u00b7 Our code '+contract.code+' \u00b7 '+contract.type+(contract.from?' \u00b7 from '+contract.from:'')+(contract.changes?' \u00b7 changes '+contract.changes:'')),
+    locked?contract.office?note('info','Office.','This agreement comes from COBIT on the PC, and is changed there. Its bills are made on the phone.'):note('info','Finalised.','Make a new version to change it, or set its status back.'):null,tabs,part)];
 }
 /** Level 1: the client and the work. */
 function parties(id){
   const one=(name,label,value,wide,props)=>cell(wide,wide>4?8:4,labelled(label,field('contract/'+name,value,input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'contractField',id,field:name,value:input.value}),props)));
-  return grid(...contract.fields.map(({field:name,label,value})=>one(name,label,value,/^(address|work|site)$/.test(name)?8:4,name==='client'?{list:'clients'}:{})),one('date','Date',contract.date,4,{type:'date'}));
+  return details(grid(cell(16,8,filed('contract',contract)),...contract.fields.map(({field:name,label,value})=>one(name,label,value,/^(address|work|site)$/.test(name)?8:4,name==='client'?{list:'clients'}:{})),one('date','Date',contract.date,4,{type:'date'})));
 }
 /** A row whose fields are sent together, once the first is filled in. */
 const saver=(fields,key,isNew,body,need)=>input=>{
@@ -734,7 +815,7 @@ const saver=(fields,key,isNew,body,need)=>input=>{
 };
 /** Level 2: the rates. */
 function schedule(id){
-  const body=el('tbody'),list=el('select',{onchange:()=>{if(list.value)run({act:'contractRates',id,list:list.value},done=>toast('Rates of '+done.title+' taken.'))}},el('option',{value:''},state.lists.length?'Choose a list':'No item lists yet'),state.lists.map(one=>el('option',{value:one.id},one.title)));
+  const body=el('tbody'),list=el('select',{onchange:()=>{if(list.value)run({act:'contractRates',id,list:list.value},done=>toast('Rates of '+done.title+' taken.'))}},el('option',{value:''},state.lists.length?'Choose a list':'No rate lists yet'),state.lists.map(one=>el('option',{value:one.id},one.title)));
   [...contract.lines,...contract.status==='final'?[]:[{key:token(id+'/line'),name:'',unit:'Nos',rate:'',quantity:'',amount:'',fresh:true}]].forEach((line,n)=>{
     let name,unit,rate,quantity;
     const save=saver(()=>[name,unit,rate,quantity],line.key,line.fresh,()=>({act:'contractLine',id,name:name.value,unit:unit.value,rate:rate.value,quantity:quantity.value}),'An item needs a name.');
@@ -748,7 +829,7 @@ function schedule(id){
   return el('div',{class:'stack'},el('div',{class:'table'},el('div',{class:'toolbar free'},from),table('sheet',['5%','auto','13%','15%','14%','18%','40px'],[['Sl'],['Item of work'],['Unit'],['Rate (\u20b9)','n'],['Quantity','n'],['Amount','n'],['','x']],body)),
     el('div',{class:'tile'},el('p',{},'GST and other taxes are not included. Leave a quantity empty where it is paid as done.'),
       el('div',{class:'off'},labelled('Discount %',field('contract/discount',contract.discount,input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'contractField',id,field:'discount',value:input.value}),{inputmode:'decimal',placeholder:'0',class:'discount'}))),
-      contract.total?el('div',{},el('p',{},contract.discount?'\u20b9 '+contract.gross+' less \u20b9 '+contract.less:'Contract value for these quantities'),el('b',{},'\u20b9 '+contract.total),contract.discount?el('p',{},'Net, for these quantities'):null):null));
+      contract.total?el('div',{},el('p',{},contract.discount?'\u20b9 '+contract.gross+' less \u20b9 '+contract.less:'Agreement value for these quantities'),el('b',{},'\u20b9 '+contract.total),contract.discount?el('p',{},'Net, for these quantities'):null):null));
 }
 /** Level 3: the materials. */
 function supplies(id){
@@ -778,7 +859,7 @@ function terms(id){
 /** Version 0 of a trade, which is only looked at, copied and billed from. */
 function tradeItems(list){
   const wanted=ui.search.trim().toLowerCase(),rows=list.items.map((item,n)=>[item,n]).filter(([item])=>!wanted||item.name.toLowerCase().includes(wanted));
-  return [el('div',{class:'stack'},headed('Item lists','lists',list.title,button('Duplicate as new version','primary',()=>duplicate(list),'copy')),
+  return [el('div',{class:'stack'},headed('My rate lists','lists',list.title,button('Duplicate as new version','primary',()=>duplicate(list),'copy')),
     note('info','Items of work only.',state.tradeNote),
     el('div',{class:'table'},el('div',{class:'toolbar'},finder('Search items of work')),
       rows.length?table('sheet',['6%','auto','16%'],[['Sl'],['Item of work'],['Unit']],el('tbody',{},rows.map(([item,n])=>el('tr',{},el('td',{},n+1),el('td',{},item.name),el('td',{},item.unit)))))
@@ -810,7 +891,7 @@ function items(list){
     const by=item.fresh?'':item.names.map((name,i)=>name&&(item.fixed[i]||name)).filter(Boolean).join(' \u00d7 ')||'Quantity';
     body.append(el('tr',{},el('td',{},item.fresh?'':n+1),el('td',{class:'f'},name),el('td',{class:'f'},unit),el('td',{class:'f'},item.fresh?null:item.names.some(Boolean)||item.forms.length>1?el('button',{class:'cellbtn','data-key':item.key+'/by','data-saved':'',onclick:()=>sizing(id,item)},by):el('span',{style:'padding:0 8px'},by)),el('td',{class:'f n'},rate),el('td',{class:'x'},item.fresh?null:remove('Delete '+item.name,item.key,()=>sure('Delete '+item.name+'?','Bills that have it keep it with its rate.','Delete',()=>run({act:'deleteItem',id,key:item.key}))))));
   });
-  return [el('div',{class:'stack'},headed('Item lists','lists',list.title,button('Export as quotation','tertiary',()=>quotation(list),'download'),button('Duplicate as new version','primary',()=>duplicate(list),'copy'),
+  return [el('div',{class:'stack'},headed('My rate lists','lists',list.title,button('Export as quotation','tertiary',()=>quotation(list),'download'),button('Duplicate as new version','primary',()=>duplicate(list),'copy'),
       more('Options for this list','list',[['Delete list',()=>dropLists([list],()=>{fresh();view={tab:'lists'}}),true]])),
     grid(cell(6,4,labelled('Name of the list',field('list/name',list.name,input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'listName',id,value:input.value}))))),
     el('div',{class:'table'},el('div',{class:'toolbar'},finder('Search items of work')),

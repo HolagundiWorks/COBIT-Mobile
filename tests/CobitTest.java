@@ -44,7 +44,25 @@ public final class CobitTest {
         SiteFile more=measured(contract("c1","f",1,"P26001","wall","gate"),"P26001","gate"); no("does not match",()->SiteBill.contract(more,mine));
         is("c2",SiteBill.contract(file,Arrays.asList(two,other)).id);
         one.status="draft"; no("no longer finalised",()->SiteBill.contract(file,mine)); no("Finalise",()->SiteBill.rates(one,"Me",1)); one.status="final"; one.lines.get(0).item.rate=null; no("no rate",()->SiteBill.rates(one,"Me",1));
-        is("P26003",SiteBill.code("2027-03-31",mine)); is("P27001",SiteBill.code("2027-04-01",mine)); is("P26001",SiteBill.code("2026-05-01",new ArrayList<>()));
+        is("P26003",SiteBill.code("2027-03-31",mine,new ArrayList<>())); is("P27001",SiteBill.code("2027-04-01",mine,new ArrayList<>())); is("P26001",SiteBill.code("2026-05-01",new ArrayList<>(),new ArrayList<>()));
+    }
+    /** Where a bill is tagged, and what its QR code says and is told of it. */
+    private static void codes() throws Exception {
+        java.security.KeyPairGenerator maker=java.security.KeyPairGenerator.getInstance("EC"); maker.initialize(256); java.security.KeyPair pair=maker.generateKeyPair(); String phone=BillCode.phone(java.util.Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()));
+        Cobit.Book bill=new Cobit.Book("b",0); bill.number="3"; bill.date="2026-12-26"; bill.status="final"; bill.saved=1798089120000L; Cobit.Item item=new Cobit.Item("k"); item.name="Work"; item.unit="Nos"; item.rate=Cobit.rate("10"); Cobit.Entry entry=new Cobit.Entry(item); bill.entries.add(entry);
+        for(int i=0;i<4;i++) { Cobit.Row row=new Cobit.Row("r"+i,"","5","","",""); if(i<3) row.mark.seal=Seal.make(pair.getPrivate(),pair.getPublic(),"p/r"+i,"k",row.cells,15.1+i/10d,76.2,8,1798089120000L+(i==1?9000:i*1000)); entry.rows.add(row); }
+        is("15.200000,76.200000",Cobit.latest(bill).place); is(4,Cobit.measured(bill)); is(3,Cobit.sealed(bill)); entry.rows.get(1).mark.change=Mark.GONE; is("15.300000,76.200000",Cobit.latest(bill).place); is(3,Cobit.measured(bill)); is("150.00",Cobit.total(bill).amount); entry.rows.get(1).mark.change="";
+        BillCode code=BillCode.make(pair.getPrivate(),pair.getPublic(),"COBIT",Cobit.codeTitle(bill),Cobit.codeLines(bill,phone,"M1")); java.util.List<Cobit.Book> all=Arrays.asList(bill);
+        is("COBIT RA Bill 3",code.title()); is("INR 200.00",code.get("Amount")); is("15.200000,76.200000 within 8 m, 2026-12-24 10:42",code.get("GPS")); is("2026-12-24 10:42:00",code.get("Saved")); is("COBIT M1 "+phone+", some unknown",code.get("Measured"));
+        // Measured with ARTO: its phone is named, until a figure is changed here.
+        java.security.KeyPair site=maker.generateKeyPair(); List<String> figures=new ArrayList<>(); for(Cobit.Row row:entry.rows) figures.add(SiteFile.line("k",row.id,row.cells)); BillCode by=BillCode.make(site.getPrivate(),site.getPublic(),"ARTO","Work","Taken: SM-M115F","Sheet: "+SiteFile.digest(figures)); bill.taken=by.text;
+        is("ARTO SM-M115F "+by.phone+", COBIT M1 "+phone,Cobit.measuredOn(bill,phone,"M1")); String kept=entry.rows.get(3).cells[1]; entry.rows.get(3).cells[1]="6"; is("ARTO SM-M115F "+by.phone+", edited since, COBIT M1 "+phone,Cobit.measuredOn(bill,phone,"M1")); entry.rows.get(3).cells[1]=kept; bill.taken=by.text.replace("SM-M115F","SM-M999F"); is("COBIT M1 "+phone+", some unknown",Cobit.measuredOn(bill,phone,"M1")); bill.taken="";
+        // Every new measurement remembers its phone.
+        Mark.here=()->"COBIT M1 "+phone; Cobit.Book fresh=new Cobit.Book("n",0); Cobit.Entry one=new Cobit.Entry(item); fresh.entries.add(one); Cobit.measure(fresh,one,"n1",new String[]{"","1","","",""},null,false); is("COBIT M1 "+phone,Cobit.measuredOn(fresh,phone,"M1")); Mark.here=()->""; is(code.text,BillCode.read(code.text).text);
+        is(true,Cobit.checked(code,code.phone,all).contains("as it was then")); is(true,Cobit.checked(code,"other",all).contains("another phone")); is(true,Cobit.checked(code,code.phone,new ArrayList<>()).contains("no longer here"));
+        bill.saved+=5000; is(true,Cobit.checked(code,code.phone,all).contains("changed since")); bill.saved-=5000; item.rate=Cobit.rate("11"); is(true,Cobit.checked(code,code.phone,all).contains("now ₹ 220.00")); item.rate=Cobit.rate("10");
+        bill.status="draft"; is("RA Bill 3, Draft",Cobit.codeTitle(bill)); is(true,Cobit.checked(BillCode.make(pair.getPrivate(),pair.getPublic(),"COBIT",Cobit.codeTitle(bill),Cobit.codeLines(bill,phone,"M1")),code.phone,all).contains("as it was then"));
+        for(Cobit.Row row:entry.rows) row.mark.seal=null; is("GPS: none",Cobit.codeLines(bill,phone,"M1")[2]); bill.saved=0; is("Saved: not recorded",Cobit.codeLines(bill,phone,"M1")[4]);
     }
     private static String[] row(String... cells) { return cells; }
     private static String read(String name) { try { return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(name)),"UTF-8"); } catch(java.io.IOException error) { throw new IllegalStateException(error); } }
@@ -71,8 +89,8 @@ public final class CobitTest {
         Materials.Line tmt=all.line("x","tmt"); is("[Dia, Grade]",tmt.specs.keySet()); is(true,all.options(tmt,"Dia").contains("12 mm")); is(true,all.options(tmt,"Make").size()>3); tmt.specs.put("Dia","12 mm"); tmt.quantity=new BigDecimal("1200.00"); is("Dia 12 mm, IS 1786",tmt.about()); is("1,200",Materials.figure(tmt.quantity)); is("",Materials.again("y",tmt).model);
         is("1,000 L",all.options(all.line("x","tank"),"Capacity").get(1)); is("Bag 50 kg, IS 1489 (Part 1)",all.line("x","cement-ppc").about()); refused(()->new Materials("= a | A\nk | M | kg | | |\nk | M | kg | | |"));
     }
-    public static void main(String[] args) {
-        site();
+    public static void main(String[] args) throws Exception {
+        site(); codes();
         // Two walls less a door, in feet.
         Cobit.Entry wall=entry("sq ft","45.50",feet("Wall","2","10'6\"","9",""),feet("Door","-1","3","7",""));
         is("168.00",Cobit.sum(wall).quantity); is("7644.00",Cobit.sum(wall).amount);

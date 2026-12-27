@@ -63,7 +63,7 @@ final class BillPdf {
     }
 
     /** What to draw, for `write` and `export`. */
-    static Consumer<BillPdf> of(Cobit.Book book,CobitStore store) { Map<String,String> profile=store.profile(); byte[] logo=store.logo(); Client client=book.clientId.isEmpty()?null:store.client(book.clientId); return pdf->pdf.draw(book,client,profile,logo); }
+    static Consumer<BillPdf> of(Cobit.Book book,CobitStore store) { Map<String,String> profile=store.profile(); byte[] logo=store.logo(); Client client=book.clientId.isEmpty()?null:store.client(book.clientId); BillCode code=Cobit.estimate(book)?null:Site.code("COBIT",Cobit.codeTitle(book),Cobit.codeLines(book,Site.phone(),Site.model())); return pdf->pdf.draw(book,client,profile,logo,code); }
     static Consumer<BillPdf> of(Contract contract,CobitStore store) { Map<String,String> profile=store.profile(); byte[] logo=store.logo(); List<String> changes=store.changes(contract); return pdf->pdf.agree(contract,changes,profile,logo); }
     static Consumer<BillPdf> of(Cobit.ItemList list,CobitStore store) { Map<String,String> profile=store.profile(); byte[] logo=store.logo(); List<String> terms=store.terms(); Client client=store.client(store.clientId(list.client)); return pdf->pdf.quote(list,client,profile,logo,terms); }
 
@@ -96,9 +96,9 @@ final class BillPdf {
         catch(RuntimeException none) { return date; }
     }
 
-    private void draw(Cobit.Book book,Client client,Map<String,String> profile,byte[] logo) {
+    private void draw(Cobit.Book book,Client client,Map<String,String> profile,byte[] logo,BillCode code) {
         String name=profile.get("name").isEmpty()?book.contractor:profile.get("name"),person=profile.get("person"),title=Cobit.kind(book.kind)[1]; boolean estimate=Cobit.estimate(book); String word=estimate?"Estimate":"Bill";
-        owner=name; running=title+" no. "+book.number+(book.work.isEmpty()?"":"  ·  "+book.work);
+        owner=name; running=title+" no. "+book.number+(book.work.isEmpty()?"":"  ·  "+book.work); if(code!=null) { small=Qr.small(code.text); foot=FOOT_CODE; }
         newPage();
         letterhead(name,Cobit.letterhead(profile),CobitLogo.picture(logo));
         title(title,(Cobit.correction(book)?"Correction Copy":"")+(Cobit.locked(book)?"":(Cobit.correction(book)?", ":"")+Cobit.status(book.status)[1]));
@@ -140,7 +140,7 @@ final class BillPdf {
                 Cobit.Entry entry=book.entries.get(i);
                 if(entry.rows.isEmpty()) continue;
                 Cobit.Unit unit=Cobit.unit(entry.item); Cobit.Sum sum=Cobit.sum(entry);
-                if(y+70>HEIGHT-FOOT) { breakPage(); head.run(); }
+                if(y+70>HEIGHT-foot) { breakPage(); head.run(); }
                 String place=String.valueOf(i+1);
                 heading=head;
                 row(new String[]{place,entry.item.name+(unit.round==null?"":", rounded up to the next "+entry.item.round+"″"),sum.wrong>0?"check":Cobit.figure(sum.measured,unit),unit.name},ITEM,true,PANEL);
@@ -160,8 +160,21 @@ final class BillPdf {
             }
             heading=()->{};
         }
+        if(!estimate) code(code,book);
         document.finishPage(page);
     }
+
+    /** At the end of a bill: its QR code, and beside it what it says. */
+    private void code(BillCode code,Cobit.Book book) {
+        if(code==null) { text("This bill has no security code: the phone could not sign it.",9,true,Tokens.RED_60); return; }
+        Seal tag=Cobit.latest(book); int count=Cobit.measured(book); String[][] says={{"Security code",""},{"GPS tag",tag==null?"none":tag.about()+", "+Cobit.sealed(book)+" of "+count+(count==1?" measurement":" measurements")+" on site"},{"Measured on",code.get("Measured")},{"Last saved",code.get("Saved")},{"Bill made on",BillCode.device("COBIT",Site.model(),code.phone)}};
+        float side=CodeMark.LARGE; room(side+16); y+=16; int left=(int)side+10; CodeMark.draw(canvas,Qr.of(code.text),MARGIN,y,side); float down=y+5;
+        for(String[] one:says) { StaticLayout words=layout(one[1].isEmpty()?one[0]:one[0]+"   "+one[1],paint(one[1].isEmpty()?10.5f:9,one[1].isEmpty(),INK),INNER-left,false); at(words,MARGIN+left,down); down+=words.getHeight()+3; }
+        at(layout("The same code is at the foot of every page. Scan it with any phone to compare it with this bill, or in COBIT with More, Check a bill code, to test its signature.",paint(8,false,GREY),INNER-left,false),MARGIN+left,down+2);
+        y+=side;
+    }
+    /** At the foot of every page of a bill; the foot is higher for it. */
+    private Qr small; private static final int FOOT_CODE=82; private int foot=FOOT;
 
     /** The materials a job needs, for the client or their engineer to buy or approve. */
     private void need(Materials.Sheet sheet,Client client,Materials kinds,Map<String,String> profile,byte[] logo) {
@@ -335,7 +348,7 @@ final class BillPdf {
             tall=Math.max(tall,cells[i].getHeight());
         }
         tall=Math.min(tall+9,HEIGHT-2*MARGIN-80);
-        if(y+tall>HEIGHT-FOOT) { breakPage(); heading.run(); }
+        if(y+tall>HEIGHT-foot) { breakPage(); heading.run(); }
         if(fill!=0) fill(fill,MARGIN,y,INNER,tall);
         float x=MARGIN;
         for(int i=0;i<values.length;i++) {
@@ -359,7 +372,7 @@ final class BillPdf {
         at(text,MARGIN,y);
         y+=text.getHeight()+3;
     }
-    private void room(float tall) { if(y+tall>HEIGHT-FOOT) breakPage(); }
+    private void room(float tall) { if(y+tall>HEIGHT-foot) breakPage(); }
     private void breakPage() { document.finishPage(page); newPage(); }
 
     /** Every page has COBIT's logo at the foot and, unless it is for printed paper, its blue edge at the top; from the second on, the running title. */
@@ -376,11 +389,12 @@ final class BillPdf {
             canvas.drawText(title,WIDTH-MARGIN-small.measureText(title),down,small);
             y=down+8; line(Tokens.GRAY_30); y+=16;
         }
-        float foot=HEIGHT-24,keep=y; y=foot-18; line(Tokens.GRAY_20); y=keep;
-        CobitBrand.LOGO.draw(canvas,MARGIN,foot,13,INK,BLUE);
-        canvas.drawText("Contractor Billing Tool",MARGIN+CobitBrand.LOGO.width(13)+8,foot,small);
+        float base=this.small==null?HEIGHT-24:HEIGHT-36,keep=y,end=WIDTH-MARGIN; y=HEIGHT-foot+10; line(Tokens.GRAY_20); y=keep;
+        CobitBrand.LOGO.draw(canvas,MARGIN,base,13,INK,BLUE);
+        canvas.drawText("Contractor Billing Tool",MARGIN+CobitBrand.LOGO.width(13)+8,base,small);
+        if(this.small!=null) { end-=CodeMark.SMALL; CodeMark.draw(canvas,this.small,end,HEIGHT-foot+13,CodeMark.SMALL); end-=6; }
         String at="Page "+number+" of "+Math.max(pages,number);
-        canvas.drawText(at,WIDTH-MARGIN-small.measureText(at),foot,small);
+        canvas.drawText(at,end-small.measureText(at),base,small);
     }
 
     private static StaticLayout layout(String value,TextPaint paint,int width,boolean right) {

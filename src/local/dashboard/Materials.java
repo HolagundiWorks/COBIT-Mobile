@@ -22,7 +22,7 @@ final class Materials {
         String made() { return make+(make.isEmpty() || model.isEmpty()?"":", ")+model; }
     }
     static final class Sheet {
-        final String id; final long created; String trade="",work="",client="",clientId="",number="",date=""; final List<Line> lines=new ArrayList<>();
+        final String id; final long created; String trade="",work="",client="",clientId="",project="",number="",date=""; final List<Line> lines=new ArrayList<>();
         Sheet(String id,long created) { this.id=id; this.created=created; }
         Line line(String id) { for(Line line:lines) if(line.id.equals(id)) return line; return null; }
         String label() { return ("Material list "+number).trim(); }

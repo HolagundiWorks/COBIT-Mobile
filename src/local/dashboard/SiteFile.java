@@ -47,8 +47,8 @@ final class SiteFile {
     /** The name given to the measurements, and the project code typed at site. */
     String name="",code="";
     boolean imperial;
-    /** When it was made, and when it was last sent; 0 for never. */
-    long made,sent;
+    /** When it was made, when it was last sent, and when anything in it was last changed; 0 for never. */
+    long made,sent,saved;
     final List<Row> rows=new ArrayList<>();
 
     boolean measured() { return !sheet.isEmpty(); }
@@ -63,12 +63,24 @@ final class SiteFile {
     boolean correction() { return !of.isEmpty(); }
     /** What a seal in this file is for. */
     String place(Row row) { return get("id")+"/"+row.id; }
+    /** What ARTO signed when it sent these: its phone, and the figures. Empty if it did not. */ String by="";
+    /** It was signed, and changed since. Not stored. */ boolean altered;
+    /** Short for all the figures of these measurements, however they are ordered: a changed, added or missing one gives another. */
+    String digest() { List<String> all=new ArrayList<>(); for(Row row:rows) if(!row.mark.gone()) all.add(line(row.key,row.id,row.cells)); return digest(all); }
+    static String line(String key,String id,String[] cells) { return key+"\n"+id+"\n"+cells[1]+"\n"+cells[2]+"\n"+cells[3]+"\n"+cells[4]; }
+    static String digest(List<String> lines) {
+        java.util.Collections.sort(lines); try { byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(String.join("\n\n",lines).getBytes(java.nio.charset.StandardCharsets.UTF_8)); StringBuilder text=new StringBuilder(); for(int i=0;i<16;i++) text.append(String.format(java.util.Locale.ROOT,"%02X",hash[i])); return text.toString(); }
+        catch(java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+    List<Mark> marks() { List<Mark> all=new ArrayList<>(); for(Row row:rows) if(!row.mark.gone()) all.add(row.mark); return all; }
+    /** The latest that was taken on site; null if none was. */
+    Seal latest() { Seal latest=null; for(Row row:rows) if(!row.mark.gone()) latest=BillCode.later(latest,row.mark.seal); return latest; }
     int sealed() { int count=0; for(Row row:rows) if(row.mark.seal!=null && !row.mark.gone()) count++; return count; }
     int changed() { int count=0; for(Row row:rows) if(!row.mark.change.isEmpty()) count++; return count; }
     /** The same measurements under a new number, to be corrected. The original stays as it is. */
     SiteFile correct(String id,long now) {
         SiteFile copy=new SiteFile(); copy.project.putAll(project); copy.items.addAll(items); copy.sheet=id; copy.of=sheet; copy.name=name; copy.code=code; copy.imperial=imperial; copy.made=now;
-        for(Row row:rows) if(!row.mark.gone()) { Row same=new Row(row.key,row.id,row.cells.clone()); same.mark.seal=row.mark.seal; copy.rows.add(same); }
+        for(Row row:rows) if(!row.mark.gone()) { Row same=new Row(row.key,row.id,row.cells.clone()); same.mark=row.mark.plain(); copy.rows.add(same); }
         return copy;
     }
     String work() { return get("work").isEmpty()?"Contract "+get("number"):get("work"); }
@@ -92,7 +104,7 @@ final class SiteFile {
             all.put("items",list);
             if(measured()) {
                 for(Row one:rows) { JSONObject row=new JSONObject().put("key",one.key).put("id",one.id).put("cells",new JSONArray(java.util.Arrays.asList(one.cells))); one.mark.write(row); taken.put(row); }
-                all.put("sheet",sheet).put("of",of).put("name",name).put("code",code).put("imperial",imperial).put("sent",sent).put("rows",taken);
+                all.put("sheet",sheet).put("of",of).put("name",name).put("code",code).put("imperial",imperial).put("sent",sent).put("saved",saved).put("by",by).put("rows",taken);
             }
             return all.toString();
         } catch(JSONException impossible) { throw new IllegalStateException(impossible); }
@@ -115,7 +127,7 @@ final class SiteFile {
                 file.items.add(item);
             }
             file.sheet=all.optString("sheet"); if(!file.measured()) return file;
-            id(file.sheet); file.of=all.optString("of"); if(file.correction()) id(file.of); int[] broken={0}; file.name=words(all.optString("name"),100); file.code=words(all.optString("code"),40); file.imperial=all.optBoolean("imperial"); file.sent=all.optLong("sent");
+            id(file.sheet); file.of=all.optString("of"); if(file.correction()) id(file.of); int[] broken={0}; file.name=words(all.optString("name"),100); file.code=words(all.optString("code"),40); file.imperial=all.optBoolean("imperial"); file.sent=all.optLong("sent"); file.saved=all.optLong("saved");
             JSONArray rows=all.getJSONArray("rows"); if(rows.length()>ROWS) throw new IOException("Rows");
             for(int i=0;i<rows.length();i++) {
                 JSONObject one=rows.getJSONObject(i); JSONArray cells=one.getJSONArray("cells"); String[] values=new String[5];
@@ -128,7 +140,7 @@ final class SiteFile {
                 if(row.mark.wasSeal!=null && !row.mark.wasSeal.of.equals(file.place(row))) { row.mark.wasSeal=null; broken[0]++; }
                 file.rows.add(row);
             }
-            file.broken=broken[0];
+            file.broken=broken[0]; file.by=all.optString("by"); if(!file.by.isEmpty()) { BillCode signed=file.by.length()>1000?null:BillCode.read(file.by); if(signed==null || !signed.get("Sheet").equals(file.digest())) { file.by=""; file.altered=true; } }
             return file;
         } catch(Unusable known) { throw known; }
         catch(JSONException | IOException | IllegalArgumentException | ArithmeticException | StackOverflowError error) { throw new Unusable("This file is damaged or is not a rate list or site measurement file."); }
