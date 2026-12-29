@@ -57,6 +57,7 @@ nav#nav{display:flex;height:40px;min-width:0;overflow:auto hidden;scrollbar-widt
 .icon::after{content:attr(aria-label);position:absolute;z-index:4;right:0;top:calc(100% + 4px);padding:2px 8px;max-width:288px;border-radius:var(--radius);background:var(--text);color:var(--text-inverse);font-size:11px;line-height:20px;letter-spacing:.32px;font-weight:400;pointer-events:none;opacity:0;visibility:hidden}
 .icon:hover::after,.icon:focus-visible::after{opacity:1;visibility:visible;transition:opacity .11s .1s} .icon[aria-expanded=true]::after{visibility:hidden}
 /* Text input, select, search, checkbox */
+.wraps th{white-space:normal;height:auto;padding-top:6px;padding-bottom:6px;vertical-align:bottom}
 label.item{display:block;min-width:0} label.item>span:first-child{display:block;margin-bottom:4px;font-size:11px;line-height:16px;letter-spacing:.32px;color:var(--text-2)}
 input,select{width:100%;height:28px;padding:0 8px;border:0;border-bottom:1px solid var(--border-strong);border-radius:var(--radius);background-color:var(--field);outline:2px solid transparent;outline-offset:-2px}
 input:hover,select:hover{background-color:var(--field-hover)} input:focus{outline-color:var(--focus)} input::placeholder{color:var(--placeholder);opacity:1}
@@ -130,6 +131,7 @@ textarea{display:block;width:100%;min-height:128px;padding:5px 8px;border:0;bord
 /* A measurement in a bill: a link inside a cell, what is known of it, and what a correction copy changed */
 .cellbtn{display:block;width:100%;min-height:28px;padding:5px 8px;border:0;background:none;color:var(--link);text-align:left;cursor:pointer} .cellbtn:hover{color:var(--link-hover);text-decoration:underline}
 tr.why>td{height:auto;padding-top:0;padding-bottom:8px;font-size:11px;line-height:16px;letter-spacing:.32px} tr.has>td{border-bottom-color:transparent} .site{color:var(--text-success)} .was{color:var(--text-warning)} .fig{color:var(--link)} tr.why span+span{margin-left:16px}
+.tick{display:flex;align-items:center;gap:8px;cursor:pointer} .tick:has(:disabled){cursor:default}
 tr.mark>td{background:var(--mark);border-top-color:var(--mark)} tr.gone input{text-decoration:line-through}
 .tag.site{background:var(--green);color:var(--on-green)} .tag.copy{background:var(--yellow);color:var(--on-yellow)} td.f .off{display:block;height:28px}
 /* Loading */
@@ -386,12 +388,33 @@ function officeBill(from){
   modal('RA bills','New bill',labelled('Agreement',which),['Cancel','secondary'],['Create bill','primary',()=>make(which.value)]);
   return false;
 }
-function newBill(estimate,within){
-  if(!estimate&&ofOffice(within).length)return officeBill(ofOffice(within));
+// The agreements of a project that are paid in stages, and a bill by the payment schedule of one.
+const ofStages=project=>project?state.contracts.filter(one=>one.staged&&one.project===project):[];
+const makeStageBill=(id,stage,items)=>{let made;act({act:'stageBill',id,stage,...items?{items}:{}},answer=>{made=answer}).then(()=>go({tab:'bills',book:made.id})).then(()=>made.twice?question('Check the earlier bill',made.twice,['Close','primary']):toast(stage==='final'?made.label+' is made. Measure each item, and the difference is settled in it.':stage?made.label+' is made for \u20b9 '+made.total+'.':'Tick the stages that are complete.')).catch(()=>{})};
+/** Asks which stage is complete, and for which items if several have it open, and makes the bill for that. */
+function stageBill(id){
+  let phases,closed;act({act:'phases',id},answer=>{({phases,closed}=answer)}).then(()=>{
+    if(!phases.length&&closed){toast('Every stage of this agreement is billed.');return}
+    const which=el('select',{},phases.map(one=>el('option',{value:one.key,disabled:!one.open.length},one.name+' \u00b7 '+one.part+(one.open.length?' \u00b7 \u20b9 '+one.amount:' \u00b7 no quantity or rate yet'))),phases.length?el('option',{value:''},'Several stages: make the bill, then tick each one'):null,closed?null:el('option',{value:'final'},'Final bill: the work left, by the area measured at site'));
+    const items=el('select',{}),part=labelled('Complete for',items);
+    const fill=()=>{const one=phases.find(each=>each.key===which.value),open=one&&!one.advance?one.open:[];part.style.display=open.length<2?'none':'';items.replaceChildren(...open.length>1?[el('option',{value:''},'All '+open.length+' items \u00b7 \u20b9 '+one.amount)]:[],...open.map(each=>el('option',{value:each.key},each.name+' \u00b7 \u20b9 '+each.amount)))};
+    const first=phases.find(one=>one.open.length);which.value=first?first.key:closed?'':'final';which.addEventListener('change',fill);fill();
+    modal('RA bills','Which stage is complete?',el('div',{class:'stack'},labelled('Stage',which),part),['Cancel','secondary'],['Make the bill','primary',()=>makeStageBill(id,which.value,which.value&&items.value?[items.value]:null)]);
+  }).catch(()=>{});
+}
+/** What a bill in a project with a payment schedule is for. */
+function whichBill(project){
+  const paid=ofStages(project),office=ofOffice(project),which=el('select',{},paid.map(one=>el('option',{value:one.id},'A completed stage of '+one.label+' \u00b7 '+one.work)),office.map(one=>el('option',{value:one.id},one.label+' \u00b7 '+one.work)),el('option',{value:''},'Other work, as measured'));
+  modal('RA bills','New bill',labelled('What does this bill?',which),['Cancel','secondary'],['Next','primary',()=>{const id=which.value;if(!id){newBill(false,project,true);return false}if(paid.some(one=>one.id===id)){stageBill(id);return false}else officeBill(office.filter(one=>one.id===id))}]);
+  return false;
+}
+function newBill(estimate,within,other){
+  if(!estimate&&!other&&ofStages(within).length)return whichBill(within);
+  if(!estimate&&!other&&ofOffice(within).length)return officeBill(ofOffice(within));
   const word=estimate?'estimate':'bill';
   const work=el('input',{autocomplete:'off'}),client=el('input',{autocomplete:'off',list:'clients'}),kind=el('select',{},state.kinds.map(one=>el('option',{value:one.kind},one.name))),list=el('select',{},el('option',{value:''},state.lists.length?'Choose later':'No rate lists yet'),state.lists.map((one,i)=>el('option',{value:one.id,selected:i===0},one.title))),of=inProject(within,work,client);
   modal(estimate?'Estimates':'RA bills','New '+word,grid(cell(16,8,labelled('Project',of)),cell(16,8,labelled('Name of work',work)),cell(16,8,labelled('Client',client)),...(estimate?[]:[cell(16,8,labelled('Type of bill',kind))]),cell(16,8,labelled('Rates from',list))),['Cancel','secondary'],['Create '+word,'primary',()=>{
-    if(!estimate&&ofOffice(of.value).length)return officeBill(ofOffice(of.value));
+    if(!estimate&&!(other&&of.value===within)){if(ofStages(of.value).length)return whichBill(of.value);if(ofOffice(of.value).length)return officeBill(ofOffice(of.value))}
     const values={work:work.value.trim(),client:client.value.trim(),kind:estimate?'':kind.value},rates=list.value;let id;
     act({act:'newBook',estimate:!!estimate,project:of.value},made=>{id=made.id}).then(async()=>{
       for(const [name,value] of Object.entries(values))if(value)await act({act:'bookField',id,field:name,value});
@@ -574,6 +597,21 @@ function addItems(id,from,left){
   }]);
 }
 
+/** The items of an agreement that is paid in stages. A tick bills a stage; one that another bill has cannot be ticked. */
+function stagesOf(id,locked){
+  const body=el('tbody');
+  book.entries.forEach((entry,n)=>{
+    if(!entry.plan.length)return;
+    body.append(el('tr',{class:'entry'},el('td',{},n+1),el('td',{colspan:3},entry.name,el('small',{class:entry.value?'':'bad'},entry.value?entry.quantity+' '+entry.unit+' '+entry.by+' at \u20b9 '+entry.rate+' = \u20b9 '+entry.value:'The quantity or the rate is missing'),entry.less?el('small',{},entry.less):null),el('td',{class:entry.amount?'n':'n bad'},entry.amount?'\u20b9 '+entry.amount:'Not billed')));
+    for(const one of entry.plan){
+      const box=el('input',{type:'checkbox','aria-label':one.name+', '+entry.name,'data-key':entry.key+'/'+one.key,'data-saved':'on',onchange:()=>act({act:'claim',id,key:entry.key,stage:one.key,value:box.checked}).catch(()=>{box.checked=one.here})});
+      box.checked=one.here;box.disabled=locked||!one.here&&!!one.other;
+      body.append(el('tr',{class:one.change?'mark':''},el('td',{}),el('td',{},el('label',{class:'tick'},box,el('span',{},one.name),one.change?el('small',{},one.change==='added'?'Added in this copy':'Taken out in this copy'):null)),el('td',{class:'n'},one.part),el('td',{},one.here?'This bill':one.other?'In '+one.other:''),el('td',{class:'n'},one.amount)));
+    }
+  });
+  return el('div',{class:'table'},table('sheet',['4%','auto','10%','20%','18%'],[['Sl'],['Item and stage'],['Part','n'],['Billed'],['Amount (\u20b9)','n']],body));
+}
+
 function bill(){
   const id=book.id,estimate=book.estimate,locked=book.status==='final'||book.taken,word=estimate?'Estimate':'Bill';
   const text=(name,hint,type)=>labelled(hint,field('bill/'+name,book[name],input=>store(Object.assign([input],{changed:input.dataset.key}),{act:'bookField',id,field:name,value:input.value}),{type:type||'text',list:name==='client'?'clients':null}));
@@ -586,9 +624,9 @@ function bill(){
   const correct=()=>{let copy;act({act:'correct',id},made=>{copy=made.id}).then(()=>go({tab:view.tab,book:copy})).then(()=>toast('Correction copy made. The original stays as it is.')).catch(()=>{})};
   const body=el('tbody'),size=book.imperial?' (ft in)':' (m)';
   book.entries.forEach((entry,n)=>{
-    body.append(el('tr',{class:'entry'},el('td',{},n+1),el('td',{colspan:5},entry.name,entry.sizes?el('small',{},entry.sizes+', fixed'):null,entry.round?el('small',{},'Rounded up to '+entry.round+'\u2033'):null,entry.rate?el('small',{},'₹ '+entry.rate+' per '+entry.unit):el('small',{class:'bad'},'No rate set'),entry.less?el('small',{class:entry.under?'bad':''},entry.less):null),
-      el('td',{class:entry.quantity?'n':'n bad'},entry.quantity?entry.quantity+' '+entry.unit:'Check'),el('td',{class:entry.amount?'n':'n bad'},entry.amount?'₹ '+entry.amount:estimate?'Not priced':'Not billed'),
-      el('td',{class:'x'},remove('Remove '+entry.name,entry.key,()=>{const go=()=>run({act:'deleteEntry',id,key:entry.key});entry.rows.length?sure('Remove '+entry.name+'?','Its measurements go too.','Remove',go):go()}))));
+    body.append(el('tr',{class:'entry'},el('td',{},n+1),el('td',{colspan:5},entry.name,entry.sizes?el('small',{},entry.sizes+', fixed'):null,entry.round?el('small',{},'Rounded up to '+entry.round+'\u2033'):null,entry.rate?el('small',{},'₹ '+entry.rate+' per '+entry.unit):el('small',{class:'bad'},'No rate set'),entry.less&&!entry.plan.length?el('small',{class:entry.under?'bad':''},entry.less):null),
+      el('td',{class:entry.site?'n':'n bad'},entry.site?entry.site+' '+entry.unit:'Check'),el('td',{class:entry.amount?'n':'n bad'},entry.amount?'₹ '+entry.amount:estimate?'Not priced':'Not billed'),
+      el('td',{class:'x'},entry.plan.length?null:remove('Remove '+entry.name,entry.key,()=>{const go=()=>run({act:'deleteEntry',id,key:entry.key});entry.rows.length?sure('Remove '+entry.name+'?','Its measurements go too.','Remove',go):go()}))));
     for(const row of [...entry.rows,...locked?[]:[{id:token(id+entry.key),cells:['','','','',''],quantity:'',problem:'',asked:entry.names.map(Boolean),change:'',fresh:true}]]){
       const fields=[];
       const save=input=>{const cells=fields.map(one=>one.value);store(Object.assign(fields.slice(),{changed:input.dataset.key}),()=>({act:'row',id,key:entry.key,cells,imperial:book.imperial,row:row.fresh?ids[row.id]||'':row.id}),made=>{if(row.fresh)ids[row.id]=made.row})};
@@ -606,12 +644,12 @@ function bill(){
     }
   });
   if(book.office){list.replaceChildren(el('option',{},book.rates));list.disabled=true}
-  const rates=labelled('Rates from',list);rates.classList.add('inline');
+  const rates=labelled(book.deal?'Rates of other work from':'Rates from',list);rates.classList.add('inline');
   const net=el('select',{onchange:()=>run({act:'bookField',id,field:'net',value:net.value})},el('option',{value:'yes',selected:book.net},'All work, less earlier bills'),el('option',{value:'no',selected:!book.net},'New work only'));
-  const measured=book.follows?labelled('Measured',net):null;if(measured)measured.classList.add('inline');
+  const measured=book.follows&&!book.deal?labelled('Measured',net):null;if(measured)measured.classList.add('inline');
   const stack=el('div',{class:'stack'},
     headed(estimate?'Estimates':'RA bills',view.tab,book.work||book.label,locked?null:editor(),stage,button('Download PDF','tertiary',pdf,'download'),button('Share on WhatsApp','tertiary',whatsapp,'arrow'),estimate?button('Make bill','primary',()=>convert(book),'add'):null,
-      more('Options for this '+word.toLowerCase(),'bill',[...estimate?[['Make an agreement',()=>newContract(book)]]:[],...!estimate&&!book.office&&book.imperial&&!locked?[['Round up sizes',()=>rounding(book)]]:[],...book.correction?[]:[['Correction copy',correct]],['Delete '+word.toLowerCase(),()=>dropBills([book],()=>{fresh();view={tab:view.tab}}),true]])),
+      more('Options for this '+word.toLowerCase(),'bill',[...estimate?[['Make an agreement',()=>newContract(book)]]:[],...!estimate&&!book.office&&book.imperial&&!locked?[['Round up sizes',()=>rounding(book)]]:[],...book.deal&&!locked?[['Take the agreement as it is now',()=>run({act:'follow',id},done=>toast('This bill follows '+done.label+'.'))]]:[],...book.correction?[]:[['Correction copy',correct]],['Delete '+word.toLowerCase(),()=>dropBills([book],()=>{fresh();view={tab:view.tab}}),true]])),
     book.office?note('info','Office.',(book.office.state||'Not sent to the office yet')+(book.taken?'':'. Send it from the phone.')):null,
     locked&&!book.taken?note('info','Finalised.','To edit it, set its status back to '+state.statuses.draft+' or '+state.statuses.processing+'.'):null,
     book.correction?note('warning','Correction copy of '+book.of+'.',some(book.changes,'change')+', highlighted with the original under each.'):null,
@@ -620,6 +658,8 @@ function bill(){
     book.waiting?note('warning','Not subtracted.','Not finalised yet: '+book.waiting+'.'):null,
     book.earlier?note('info','Earlier bills.','What was billed before is subtracted: '+book.earlier+'.'):null,
     book.open?note('warning',some(book.open,'item')+(estimate?' not priced.':' not billed.'),'Check the rate and the measurements.'):null,
+    book.deal?el('p',{},'By the payment schedule of '+book.agreement+'. '+(locked?'':'Tick the stages that are complete.')+(book.kind==='running'?' The final bill goes by what is measured at site.':' It goes by what is measured at site, so measure each item.')):null,
+    book.deal?stagesOf(id,locked):null,book.deal?el('h2',{},'Measurements'):null,
     el('div',{class:'table'},el('div',{class:'toolbar free'},rates,measured,adding),
       book.entries.length?table('sheet',['4%','auto','8%','12%','12%','12%','12%','14%','40px'],[['Sl'],['Description'],['Nos','n'],['Length'+size,'n'],['Breadth'+size,'n'],['Height'+size,'n'],['Quantity','n'],['Amount','n'],['','x']],body)
         :empty('No items yet',from?'Add the items of work you measured.':'Choose a rate list under Rates from first.',null)),
@@ -789,16 +829,16 @@ function contracts(){
       {name:'Status',wide:'14%',show:state_tag,by:one=>Object.keys(state.statuses).indexOf(one.status)},{name:'Value',wide:'15%',look:'n',strong:true,show:one=>one.total?'\u20b9 '+one.total:'',by:one=>parseFloat(one.total.replace(/,/g,''))||0}]});
 }
 function agreement(){
-  const id=contract.id,locked=contract.status==='final',level=view.level||0;
+  const id=contract.id,locked=contract.status==='final',level=(view.level||0)<contract.levels?view.level||0:0,levels=state.levels.slice(0,contract.levels),many=levels.length;
   const stage=el('select',{class:'state','aria-label':'Status',onchange:()=>run({act:'contractStatus',id,value:stage.value})},Object.entries(state.statuses).map(([key,name])=>el('option',{value:key,selected:key===contract.status},name)));
   if(contract.office)stage.disabled=true;
   const version=el('select',{class:'state','aria-label':'Version',onchange:()=>go({tab:'contracts',contract:version.value,level})},contract.versions.map(one=>el('option',{value:one.id,selected:one.id===id},'Version '+one.version)));
   const share=async()=>{const file=await get();if(file)send(file)},get=()=>printed('/contract?id='+encodeURIComponent(id),contract.file);
-  const tabs=el('div',{class:'tabs',role:'tablist','aria-label':'Levels'},state.levels.map((name,i)=>el('button',{role:'tab','aria-selected':String(i===level),tabindex:i===level?0:-1,'data-key':'level/'+i,'data-saved':'',onclick:()=>{view.level=i;ui.edit=false;draw()},
-    onkeydown:event=>{const step={ArrowRight:1,ArrowLeft:-1}[event.key];if(step){const to=(i+step+4)%4;view.level=to;ui.edit=false;draw();page.querySelector('[data-key="level/'+to+'"]').focus()}}},(i+1)+'  '+name)));
-  const part=el('div',{role:'tabpanel','aria-label':state.levels[level]},[parties,schedule,supplies,terms][level](id));
+  const tabs=el('div',{class:'tabs',role:'tablist','aria-label':'Levels'},levels.map((name,i)=>el('button',{role:'tab','aria-selected':String(i===level),tabindex:i===level?0:-1,'data-key':'level/'+i,'data-saved':'',onclick:()=>{view.level=i;ui.edit=false;draw()},
+    onkeydown:event=>{const step={ArrowRight:1,ArrowLeft:-1}[event.key];if(step){const to=(i+step+many)%many;view.level=to;ui.edit=false;draw();page.querySelector('[data-key="level/'+to+'"]').focus()}}},(i+1)+'  '+name)));
+  const part=el('div',{role:'tabpanel','aria-label':state.levels[level]},[parties,schedule,supplies,terms,payments][level](id));
   if(locked)for(const one of part.querySelectorAll('input,select,textarea,button'))one.disabled=true;
-  return [el('div',{class:'stack'},headed('Agreements','contracts',contract.title,locked||level?null:editor(),contract.versions.length>1?version:null,stage,button('Download PDF','tertiary',get,'download'),button('Share on WhatsApp','tertiary',share,'arrow'),locked?button('Rate list for site','tertiary',()=>fetched('/ratelist?id='+encodeURIComponent(id),''),'download'):null,contract.office?null:button('New version','primary',()=>nextVersion(contract),'copy'),
+  return [el('div',{class:'stack'},headed('Agreements','contracts',contract.title,locked||level?null:editor(),contract.versions.length>1?version:null,stage,button('Download PDF','tertiary',get,'download'),button('Share on WhatsApp','tertiary',share,'arrow'),locked?button('Rate list for site','tertiary',()=>fetched('/ratelist?id='+encodeURIComponent(id),''),'download'):null,contract.staged?button('New bill','tertiary',()=>stageBill(id),'add'):null,contract.office?null:button('New version','primary',()=>nextVersion(contract),'copy'),
       more('Options for this agreement','contract',[['Material list',()=>newSheet(contract)],['Delete this version',()=>dropContracts([contract],()=>{fresh();view={tab:'contracts'}}),true]])),
     el('p',{},contract.label+' \u00b7 Our code '+contract.code+' \u00b7 '+contract.type+(contract.from?' \u00b7 from '+contract.from:'')+(contract.changes?' \u00b7 changes '+contract.changes:'')),
     locked?contract.office?note('info','Office.','This agreement comes from COBIT on the PC, and is changed there. Its bills are made on the phone.'):note('info','Finalised.','Make a new version to change it, or set its status back.'):null,tabs,part)];
@@ -854,6 +894,25 @@ function terms(id){
     text=field(one.key+'/text',one.text,save,{'aria-label':'Text of clause '+(n+1),rows:Math.max(2,Math.ceil(one.text.length/150)),placeholder:one.fresh?'Its text':''});
     return el('div',{class:'clause'},el('span',{},one.fresh?'':(n+1)+'.'),el('div',{},title,text),one.fresh?null:remove('Delete clause '+(n+1),one.key,()=>sure('Delete '+one.title+'?','Those after it move up by one.','Delete',()=>run({act:'deleteClause',id,key:one.key}))));
   })));
+}
+
+/** Level 5: the payment schedule of a unit rate contract, and what it comes to for each item. */
+function payments(id){
+  const body=el('tbody'),final=contract.status==='final';
+  [...contract.stages,...final?[]:[{key:token(id+'/stage'),name:'',percent:'',fresh:true}]].forEach((one,n)=>{
+    let name,percent;
+    const both=()=>{if(name.value.trim()&&!percent.value.trim())return;save(name)},save=saver(()=>[name,percent],one.key,one.fresh,()=>({act:'stage',id,name:name.value,percent:percent.value}),'A stage needs a name.');
+    name=field(one.key+'/name',one.name,both,{'aria-label':'Stage',placeholder:one.fresh?'Add a stage':''});
+    percent=field(one.key+'/percent',one.percent,()=>save(percent),{'aria-label':'Part of the value, in percent',inputmode:'decimal'});
+    body.append(el('tr',{},el('td',{},one.fresh?'':n+1),el('td',{class:'f'},name),el('td',{class:'f n'},percent),el('td',{class:'x'},one.fresh||!n?null:iconic('Move up','up',()=>run({act:'stageUp',id,key:one.key}),'',{'data-key':one.key+'/up','data-saved':''})),el('td',{class:'x'},one.fresh?null:remove('Remove '+one.name,one.key,()=>run({act:'deleteStage',id,key:one.key})))));
+  });
+  const parts=[];for(let at=0;at<contract.floors.length;at+=5){const some=contract.floors.slice(at,at+5);
+    parts.push(el('div',{class:'table wraps'},table('list',['auto','8%',...some.map(()=>'14%')],[['Stage'],['Part','n'],...some.map(one=>[one.name,'n'])],el('tbody',{},contract.stages.map((stage,i)=>el('tr',{},el('td',{},stage.name),el('td',{class:'n'},stage.percent+'%'),some.map(one=>el('td',{class:'n'},one.due[i])))),el('tr',{},el('td',{class:'sum'},'Value'),el('td',{class:'n sum'},contract.whole+'%'),some.map(one=>el('td',{class:'n sum'},one.value)))))))}
+  return el('div',{class:'stack'},contract.off?note('warning','Check the stages.',contract.off):null,
+    contract.stages.length||final?null:el('div',{},button('Use the usual stages','tertiary',()=>run({act:'usualStages',id}),'add')),
+    el('div',{class:'table'},table('sheet',['5%','auto','14%','40px','40px'],[['Sl'],['Stage'],['Part (%)','n'],['','x'],['','x']],body)),
+    parts.length?[el('h2',{},'What is due for each item'),...parts]:contract.stages.length?el('p',{},'Put a quantity and a rate to each item under Rates to see what is due at each stage.'):null,
+    el('p',{},'Each stage is a part of the value of an item'+(contract.discount?', less the discount':'')+'. GST and other taxes are not included.'));
 }
 
 /** Version 0 of a trade, which is only looked at, copied and billed from. */

@@ -36,7 +36,7 @@ final class CobitView extends LinearLayout {
     private String book,list;
     private final ProjectPages projects; private final ContractPages contracts; private final ClientPages clients; private final MaterialPages materials; private final Site site; private TextView gps;
     /** The amounts are showing rather than the measurements. */
-    private boolean amounts;
+    private boolean amounts; /** The measurements of a bill by a payment schedule are showing rather than its stages. */ private boolean sizes;
     private ScrollView scroll;
     private GlassBar bar;
     /** The financial year on show; null for the latest there is, empty for all. */
@@ -94,7 +94,28 @@ final class CobitView extends LinearLayout {
     void openContract(String id) { go(Tab.CONTRACTS); contracts.level=1; showContract(id); }
     void officeBill(Contract from) { Cobit.Book bill=Office.bill(activity,from.family); if(bill!=null) openBill(bill.id); }
     void openBill(String id) { go(Tab.BILLS); year=null; showBill(id); }
-    void showBill(String id) { book=id; amounts=false; refresh(); }
+    void showBill(String id) { book=id; amounts=false; sizes=false; refresh(); }
+    /** Asks which stage of this contract is complete, and for which item if several have it open, and makes the bill for that. */
+    void stageBill(Contract from) {
+        List<Cobit.Phase> phases; try { phases=store.phases(from.id); } catch(IllegalArgumentException no) { Md.toast(this,no.getMessage()); return; } if(phases==null) return;
+        boolean closed=store.closed(from.id); if(phases.isEmpty() && closed) { Md.toast(this,"Every stage of "+from.label()+" is billed"); return; }
+        List<String> names=new ArrayList<>(); List<Runnable> actions=new ArrayList<>();
+        for(Cobit.Phase one:phases) { names.add(one.stage.name+"\n"+one.stage.part()+"  ·  "+(one.open.isEmpty()?"no quantity or rate yet":(one.open.size()==1?one.open.get(0).item.name:one.open.size()+" items")+"  ·  ₹ "+Cobit.money(one.all))); actions.add(()->phase(from,one)); }
+        if(!phases.isEmpty()) { names.add("Several stages\nMake the bill, then tap each one"); actions.add(()->stageBill(from,"",null)); }
+        if(!closed) { names.add("Final bill\nThe work left, by the area measured at site"); actions.add(()->stageBill(from,Cobit.FINAL,null)); } menu("Which stage is complete?",names.toArray(new String[0]),actions.toArray(new Runnable[0]));
+    }
+    private void phase(Contract from,Cobit.Phase one) {
+        if(one.open.isEmpty()) { Md.toast(this,"Put a quantity and a rate in the agreement first, or measure the work"); return; } if(one.open.size()==1 || one.stage.advance()) { stageBill(from,one.stage.id,null); return; }
+        List<String> names=new ArrayList<>(); List<Runnable> actions=new ArrayList<>(); names.add("All "+one.open.size()+" items\n₹ "+Cobit.money(one.all)); actions.add(()->stageBill(from,one.stage.id,null));
+        for(int i=0;i<one.open.size();i++) { Cobit.Item item=one.open.get(i).item; names.add(item.name+"\n₹ "+Cobit.money(one.each.get(i))); actions.add(()->stageBill(from,one.stage.id,java.util.Collections.singletonList(item.key))); }
+        menu(one.stage.name+": complete for",names.toArray(new String[0]),actions.toArray(new Runnable[0]));
+    }
+    private void stageBill(Contract from,String stage,List<String> items) {
+        try {
+            Cobit.Book bill=store.stageBill(from.id,stage,items); if(bill==null) return; year=null; if(projects.open==null && clients.open==null) tab=Tab.BILLS; contracts.open=null; showBill(bill.id); mark();
+            String twice=store.twice(bill); Md.toast(this,!twice.isEmpty()?twice:stage.isEmpty()?"By "+bill.agreement+". Tap the stages that are complete.":stage.equals(Cobit.FINAL)?Cobit.label(bill)+" is made. Measure each item, and the difference is settled in it.":Cobit.label(bill)+" is made for ₹ "+Cobit.money(Cobit.total(bill).amount));
+        } catch(IllegalArgumentException no) { Md.toast(this,no.getMessage()); }
+    }
 
     // What both the phone and the PC's page do to a bill or a list
 
@@ -120,7 +141,7 @@ final class CobitView extends LinearLayout {
         Object was=shown;
         removeAllViews(); scroll=null; gps=null; fab=null;
         Cobit.Book open=book==null?null:store.book(book); Cobit.ItemList items=list==null?null:store.list(list);
-        if(open!=null) { shown=book+amounts; showBook(open); }
+        if(open!=null) { shown=book+amounts+sizes; showBook(open); }
         else if(items!=null) { shown=list; showList(items); }
         else if(contracts.show()) shown=contracts.open+contracts.level;
         else if(materials.show()) shown=materials.open;
@@ -147,7 +168,7 @@ final class CobitView extends LinearLayout {
         LinearLayout header=top(NAMES[tab.ordinal()],under);
         if((tab==Tab.BILLS || estimates) && !years.isEmpty()) { TextView pick=action(chosen.isEmpty()?"All years":"FY "+chosen,Md.PRIMARY,()->years(years)); android.graphics.drawable.Drawable open=Popup.drawable(activity,"ic_expand",Md.ICON,Md.PRIMARY); pick.setCompoundDrawables(null,null,open,null); pick.setCompoundDrawablePadding(dp(4)); header.addView(pick,new LayoutParams(-2,dp(Md.TOUCH))); }
         if(tab==Tab.PROJECTS) fab=fab("New project",()->projects.edit("",null,project->showProject(project.id)));
-        if(tab==Tab.BILLS || estimates) fab=fab(estimates?"New estimate":"New bill",()->projects.choose(estimates?"New estimate in":"New bill in","",null,project->newBook(estimates,project)));
+        if(tab==Tab.BILLS || estimates) fab=fab(estimates?"New estimate":"New bill",()->projects.choose(estimates?"New estimate in":"New bill in","",null,project->{ if(estimates) newBook(true,project); else projects.bill(project); }));
         if(tab==Tab.CONTRACTS) fab=fab("New agreement",()->projects.choose("New agreement in","",null,this::newContract));
         if(tab==Tab.CLIENTS) fab=fab("New client",()->clients.edit("",null));
         if(tab==Tab.MATERIALS) fab=fab("New list",()->projects.choose("New material list in","",null,project->materials.make(null,project)));
@@ -169,7 +190,7 @@ final class CobitView extends LinearLayout {
             for(Cobit.Book one:books) {
                 if(!chosen.isEmpty() && !Cobit.year(one.date).equals(chosen)) continue;
                 Cobit.Total total=Cobit.total(one);
-                line(body,one.work.isEmpty()?Cobit.label(one):one.work,about(one),"₹ "+Cobit.money(total.amount),total.open>0?total.open+" "+Cobit.open(one):"",one.status,()->{ book=one.id; amounts=false; refresh(); });
+                line(body,one.work.isEmpty()?Cobit.label(one):one.work,about(one),"₹ "+Cobit.money(total.amount),total.open>0?total.open+" "+Cobit.open(one):"",one.status,()->showBill(one.id));
             }
         } else {
             LinearLayout all=column(),usual=column(); List<Cobit.ItemList> own=store.own();
@@ -498,20 +519,22 @@ final class CobitView extends LinearLayout {
         if(!bill.earlier.isEmpty()) about("Less billed before in "+String.join(", ",bill.earlier),Md.ON_SURFACE_VARIANT);
         if(!Cobit.locked(bill) && !Cobit.shrunk(bill).isEmpty()) about(Cobit.shrunk(bill),Md.WARNING);
         if(!bill.waiting.isEmpty()) about("Not finalised, so not subtracted: "+String.join(", ",bill.waiting),Md.WARNING);
-        boolean estimate=Cobit.estimate(bill),taken=store.taken(bill),locked=Cobit.locked(bill) || taken,office=!bill.office.isEmpty(); String word=estimate?"estimate":"bill";
-        addView(Popup.tabs(activity,new String[]{"Measurements","Abstract"},amounts?1:0,at->{ amounts=at==1; refresh(); }),new LayoutParams(-1,dp(Md.TOUCH)));
-        LinearLayout strip=strip(); stamp(strip,bill.status,()->status(bill)); strip.addView(new View(activity),new LayoutParams(0,1,1)); if(!amounts && !locked) taking(strip);
+        boolean estimate=Cobit.estimate(bill),taken=store.taken(bill),locked=Cobit.locked(bill) || taken,office=!bill.office.isEmpty(); String word=estimate?"estimate":"bill"; boolean staged=!bill.deal.isEmpty();
+        if(staged) addView(Popup.tabs(activity,new String[]{"Stages","Measurements","Abstract"},amounts?2:sizes?1:0,at->{ amounts=at==2; sizes=at==1; refresh(); }),new LayoutParams(-1,dp(Md.TOUCH)));
+        else addView(Popup.tabs(activity,new String[]{"Measurements","Abstract"},amounts?1:0,at->{ amounts=at==1; refresh(); }),new LayoutParams(-1,dp(Md.TOUCH)));
+        LinearLayout strip=strip(); stamp(strip,bill.status,()->status(bill)); strip.addView(new View(activity),new LayoutParams(0,1,1)); if(!amounts && !locked && (!staged || sizes)) taking(strip);
         header.addView(icon("ic_share","Share PDF",Md.PRIMARY,this::share),new LayoutParams(dp(Md.TOUCH),dp(Md.TOUCH)));
         if(office) officeLine(bill,taken);
         java.util.LinkedHashMap<String,Runnable> more=new java.util.LinkedHashMap<>();
         if(!locked) {
             more.put("Edit details",this::editDetails);
             if(!estimate) more.put("Type: "+Cobit.kind(bill.kind)[1],()->kind(bill));
-            if(Cobit.follows(bill)) more.put("Earlier bills: "+(bill.net?"subtracted":"not subtracted"),()->earlier(bill));
+            if(staged) more.put("Take the agreement as it is now",()->{ try { String now=store.follow(bill.id); Md.toast(this,now==null?"The agreement is no longer here":"This bill follows "+now); } catch(IllegalArgumentException no) { Md.toast(this,no.getMessage()); } });
+            if(Cobit.follows(bill) && !staged) more.put("Earlier bills: "+(bill.net?"subtracted":"not subtracted"),()->earlier(bill));
             if(estimate) more.put("Make bill",()->convert(bill));
             if(estimate) more.put("Make an agreement",()->contracts.make(bill.id,""));
             if(office) more.put("Take current rates",()->{ try { int missing=store.current(bill.id); Md.toast(this,missing==0?"This bill has the rates of the agreement":missing+(missing==1?" item is":" items are")+" not in the agreement now"); } catch(IllegalArgumentException no) { Md.toast(this,no.getMessage()); } });
-            else more.put(bill.rates.isEmpty()?"Choose rates":"Rates: "+bill.rates,()->rates(null));
+            else more.put(bill.rates.isEmpty()?"Choose rates":(staged?"Rates of other work: ":"Rates: ")+bill.rates,()->rates(null));
             if(!estimate && !office && bill.imperial) more.put(Cobit.rounded(bill)?"Rounding of sizes":"Round up sizes",()->rounding(bill.id));
             if(!office) more.put(bill.discount==null?"Give a discount":"Discount: "+Cobit.percent(bill)+"%",()->discount(bill));
         }
@@ -519,7 +542,7 @@ final class CobitView extends LinearLayout {
         if(!Cobit.correction(bill)) more.put("Make a correction copy",()->correct(bill));
         more.put("Delete "+word,()->Popup.confirm(activity,"Delete this "+word+"?","Its measurements go with it. It cannot be brought back.","Keep","Delete",()->{ String id=bill.id; book=null; store.deleteBook(id); }));
         header.addView(icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->menu(bill.work.isEmpty()?Cobit.label(bill):bill.work,more.keySet().toArray(new String[0]),more.values().toArray(new Runnable[0]))),new LayoutParams(dp(Md.TOUCH),dp(Md.TOUCH)));
-        if(amounts) showAmounts(bill); else showMeasures(bill);
+        if(amounts) showAmounts(bill); else if(staged && !sizes) showStages(bill); else showMeasures(bill);
         Cobit.Total total=Cobit.total(bill);
         String note=total.open>0?total.open+(total.open==1?" item":" items")+" "+Cobit.open(bill)+": check the rate and measurements":"GST and other taxes are not included";
         foot(bill.discount!=null?"Net, excluding taxes":estimate?"Estimated, excluding taxes":"Total excluding taxes","₹ "+Cobit.money(total.amount),note,total.open>0,bill.discount==null?"":"₹ "+Cobit.money(total.gross)+" less "+Cobit.percent(bill)+"%",locked?null:()->discount(bill));
@@ -566,16 +589,18 @@ final class CobitView extends LinearLayout {
 
     /** The things that are seldom needed, behind one button. Those that delete are red. */
     void menu(String title,String[] names,Runnable... actions) {
-        LinearLayout body=column(); Dialog[] open={null};
+        LinearLayout body=column(); Dialog[] open={null}; int tall=0;
         for(int i=0;i<names.length;i++) {
-            int at=i; if(i>0) body.addView(rule(),new LayoutParams(-1,dp(1)));
+            int at=i,line=names[i].indexOf('\n'),high=line<0?Md.TOUCH:Md.TOUCH+16; tall+=high+1; if(i>0) body.addView(rule(),new LayoutParams(-1,dp(1)));
             TextView choice=action(names[i],names[i].startsWith("Delete")?Md.ERROR:Md.ON_SURFACE,()->{ open[0].dismiss(); actions[at].run(); });
             choice.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); choice.setTextSize(Type.HEADER); choice.setPadding(dp(4),0,dp(4),0);
-            body.addView(choice,new LayoutParams(-1,dp(Md.TOUCH)));
+            // What stands on a second line says more about the choice, in smaller words.
+            if(line>=0) { android.text.SpannableString two=new android.text.SpannableString(names[i]); two.setSpan(new android.text.style.AbsoluteSizeSpan(Math.round(Type.BODY),true),line,two.length(),0); two.setSpan(new android.text.style.ForegroundColorSpan(Md.ON_SURFACE_VARIANT),line,two.length(),0); choice.setSingleLine(false); choice.setMaxLines(2); choice.setText(two); }
+            body.addView(choice,new LayoutParams(-1,dp(high)));
         }
         // More than the screen holds is scrolled, the last one in sight cut so that it shows there are others.
         int most=getResources().getDisplayMetrics().heightPixels*2/3; LinearLayout shown=body;
-        if(names.length*dp(49)>most) { shown=column(); shown.addView(plainScroll(body),new LayoutParams(-1,(most/dp(Md.TOUCH)-1)*dp(Md.TOUCH)+dp(28))); }
+        if(dp(tall)>most) { shown=column(); shown.addView(plainScroll(body),new LayoutParams(-1,(most/dp(Md.TOUCH)-1)*dp(Md.TOUCH)+dp(28))); }
         open[0]=Popup.show(activity,title,shown,400,Popup.close("Close"));
     }
 
@@ -583,8 +608,28 @@ final class CobitView extends LinearLayout {
     private void kind(Cobit.Book bill) {
         String[] names=new String[Cobit.KINDS.length-1]; Runnable[] actions=new Runnable[names.length];
         for(int i=0;i<names.length;i++) { String[] kind=Cobit.KINDS[i]; // The last one is the estimate.
-            names[i]=kind[1]; actions[i]=()->edit(bill.id,b->b.kind=kind[0]); }
+            names[i]=kind[1]; actions[i]=()->edit(bill.id,b->Cobit.turn(b,kind[0])); }
         menu("Type of bill",names,actions);
+    }
+
+    /** The items of an agreement that is paid in stages, each with its stages: a tap bills one, and another takes it back. */
+    private void showStages(Cobit.Book bill) {
+        boolean locked=Cobit.locked(bill); LinearLayout body=column(); int others=0;
+        if(!locked) { TextView hint=label(bill.kind.equals("running")?"Tap each stage that is complete. The final bill goes by what is measured at site.":"Tap each stage that is complete, and measure each item: this bill goes by the area at site.",Type.BODY,Md.ON_SURFACE_VARIANT,400); hint.setPadding(dp(Md.PAD),dp(4),dp(Md.PAD),dp(8)); body.addView(hint); }
+        for(int i=0;i<bill.entries.size();i++) {
+            Cobit.Entry entry=bill.entries.get(i); if(!entry.staged()) { others++; continue; } Cobit.Sum sum=Cobit.sum(entry); Cobit.Unit unit=Cobit.unit(entry.item);
+            Table table=new Table(activity,new float[]{2.9f,.8f,1.6f,1.5f},"lrrr"); table.title((i+1)+".  "+entry.item.name,sum.value==null?"The quantity or the rate is missing":Cobit.figure(sum.quantity,unit)+" "+unit.name+" "+Cobit.basis(entry)+"  ·  ₹ "+Cobit.money(sum.value)); table.head("Stage","Part","Amount ₹","Billed");
+            for(Stage stage:entry.plan) {
+                boolean here=entry.due.contains(stage.id); String other=entry.taken.containsKey(stage.id)?entry.taken.get(stage.id):entry.done.containsKey(stage.id)?"Before":""; boolean waits=!here && Cobit.waits(bill,stage);
+                LinearLayout line=table.row(here?Md.PRIMARY:other.isEmpty()?Md.ON_SURFACE:Md.ON_SURFACE_VARIANT,locked?null:()->{ if(!here && !waits && !other.isEmpty()) Md.toast(this,"That stage is in "+other+" already"); else edit(bill.id,b->Cobit.claim(b,entry.item.key,stage.id,!here)); },stage.name,stage.part(),sum.value==null?"":Cobit.money(Stage.part(sum.value,stage.percent)),here?"This bill":waits?"Final bill":other.isEmpty()?"No":other);
+                if(here) line.setBackground(Md.press(activity,Md.PRIMARY_CONTAINER,0));
+                if(entry.was!=null && entry.was.contains(stage.id)!=here) table.under(here?"Added in this copy":"Taken out in this copy",Md.WARNING);
+            }
+            String less=Cobit.lessBefore(entry); if(!less.isEmpty()) table.under(less,Md.ON_SURFACE_VARIANT);
+            table.foot(null,"In this bill",sum.amount==null?"not billed":"₹ "+Cobit.money(sum.amount),sum.amount==null?Md.ERROR:Md.ON_SURFACE); LayoutParams room=new LayoutParams(-1,-2); room.setMargins(0,0,0,dp(Md.GAP)); body.addView(table,room);
+        }
+        if(others>0) { TextView more=label(others==1?"1 item of other work is under Measurements.":others+" items of other work are under Measurements.",Type.BODY,Md.ON_SURFACE_VARIANT,400); more.setPadding(dp(Md.PAD),0,dp(Md.PAD),dp(8)); body.addView(more); }
+        addView(scroll(body),new LayoutParams(-1,0,1));
     }
 
     private void showMeasures(Cobit.Book bill) {
@@ -593,7 +638,7 @@ final class CobitView extends LinearLayout {
         if(bill.entries.isEmpty()) body.addView(Popup.empty(activity,"ic_ruler","Nothing measured yet",locked?"":!bill.office.isEmpty()?"Add an item of the agreement, and then its sizes.":"Add an item of work from your lists, and then its sizes."));
         for(int i=0;i<bill.entries.size();i++) {
             Cobit.Entry entry=bill.entries.get(i); Cobit.Unit unit=Cobit.unit(entry.item); Cobit.Sum sum=Cobit.sum(entry);
-            Table table=new Table(activity,new float[]{2.1f,.7f,1.1f,1.1f,1.1f,1.2f},"lrrrrr"); View[] can=locked?new View[0]:new View[]{icon("ic_trash","Remove "+entry.item.name,Md.OUTLINE,()->remove(entry))};
+            Table table=new Table(activity,new float[]{2.1f,.7f,1.1f,1.1f,1.1f,1.2f},"lrrrrr"); View[] can=locked || entry.staged()?new View[0]:new View[]{icon("ic_trash","Remove "+entry.item.name,Md.OUTLINE,()->remove(entry))};
             table.title((i+1)+".  "+entry.item.name,unit.round==null?"":"Rounded up to "+entry.item.round+"″",can); if(!entry.rows.isEmpty()) table.head("Description","Nos","L","B","H","Qty");
             for(int r=0;r<entry.rows.size();r++) {
                 Cobit.Row row=entry.rows.get(r); String quantity; boolean wrong=false;
@@ -604,9 +649,11 @@ final class CobitView extends LinearLayout {
                 int from=table.getChildCount(); marks(table,entry.item,row,bill.imperial); if(row.mark.gone()) Table.strike(line);
                 if(!row.mark.change.isEmpty()) { line.setBackground(Md.press(activity,Md.NOTICE,0)); for(int n=from;n<table.getChildCount();n++) table.getChildAt(n).setBackgroundColor(Md.NOTICE); }
             }
-            String less=Cobit.lessBefore(entry); if(!less.isEmpty()) table.under(less,entry.clash?Md.ERROR:sum.quantity.signum()<0?Md.WARNING:Md.ON_SURFACE_VARIANT);
+            if(entry.estimate && sum.taken) table.under("Kept for the final bill. This one goes by the "+Cobit.figure(entry.agreed,unit)+" "+unit.name+" of the agreement",Md.ON_SURFACE_VARIANT);
+            if(entry.staged() && !sum.taken) table.under(entry.last!=null?"As it was measured for an earlier bill":entry.agreed!=null?entry.estimate?"By the agreement, until the final bill":"By the agreement, until it is measured":"No quantity yet: measure it, or put it in the agreement",entry.last==null && entry.agreed==null?Md.WARNING:Md.ON_SURFACE_VARIANT);
+            String less=entry.staged()?"":Cobit.lessBefore(entry); if(!less.isEmpty()) table.under(less,entry.clash?Md.ERROR:sum.quantity.signum()<0?Md.WARNING:Md.ON_SURFACE_VARIANT);
             TextView add=null; if(!locked) { add=action("Add",Md.PRIMARY,()->measure(entry.item.key,null)); add.setContentDescription("Add a measurement to "+entry.item.name); }
-            table.foot(add,"",sum.wrong>0?"check":Cobit.figure(sum.quantity,unit)+" "+unit.name,sum.wrong>0?Md.ERROR:Md.ON_SURFACE);
+            table.foot(add,"",sum.wrong>0?"check":Cobit.figure(entry.staged()?sum.measured:sum.quantity,unit)+" "+unit.name,sum.wrong>0?Md.ERROR:Md.ON_SURFACE);
             LayoutParams room=new LayoutParams(-1,-2); room.setMargins(0,0,0,dp(Md.GAP)); body.addView(table,room);
         }
         LinearLayout next=row(); next.setGravity(Gravity.CENTER); if(!locked) next.addView(Popup.button(activity,"Add item of work",Popup.TONAL,this::addItem),new LayoutParams(-2,dp(Md.TOUCH)));
@@ -666,12 +713,13 @@ final class CobitView extends LinearLayout {
     }
 
     private void showAmounts(Cobit.Book bill) {
-        Table table=abstracts();
+        Table table=abstracts(); boolean any=false;
         for(int i=0;i<bill.entries.size();i++) {
-            Cobit.Entry entry=bill.entries.get(i); Cobit.Unit unit=Cobit.unit(entry.item); Cobit.Sum sum=Cobit.sum(entry);
-            table.row(sum.amount==null?Md.ERROR:Md.ON_SURFACE,()->{ amounts=false; refresh(); },String.valueOf(i+1),entry.item.name,sum.wrong>0?"check":Cobit.figure(sum.quantity,unit)+"\n"+unit.name,entry.item.rate==null?"not set":Cobit.money(entry.item.rate),sum.amount==null?Cobit.open(bill):Cobit.money(sum.amount));
+            Cobit.Entry entry=bill.entries.get(i); if(!Cobit.shown(entry)) continue; Cobit.Unit unit=Cobit.unit(entry.item); Cobit.Sum sum=Cobit.sum(entry); any=true;
+            List<String> stages=new ArrayList<>(); for(Cobit.Claim one:Cobit.claims(entry)) if(!one.change.equals(Mark.GONE)) stages.add((one.stage==null?Cobit.SETTLED:one.stage.name+", "+one.stage.part())+(one.amount==null?"":":  ₹ "+Cobit.money(one.amount)));
+            table.row(sum.amount==null?Md.ERROR:Md.ON_SURFACE,()->{ amounts=false; sizes=!entry.staged(); refresh(); },String.valueOf(i+1),entry.item.name,sum.wrong>0?"check":Cobit.figure(sum.quantity,unit)+"\n"+unit.name,entry.item.rate==null?"not set":Cobit.money(entry.item.rate),sum.amount==null?Cobit.open(bill):Cobit.money(sum.amount)); if(!stages.isEmpty()) table.under(String.join("\n",stages),Md.ON_SURFACE_VARIANT);
         }
-        if(bill.entries.isEmpty()) table.none("No items of work yet");
+        if(!any) table.none(bill.deal.isEmpty()?"No items of work yet":"No stage is billed yet");
         LinearLayout body=column(); body.addView(table,new LayoutParams(-1,-2)); addView(scroll(body),new LayoutParams(-1,0,1));
     }
 

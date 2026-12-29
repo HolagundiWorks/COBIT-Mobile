@@ -70,7 +70,14 @@ final class Cobit {
     static final class Entry {
         Item item; final List<Row> rows=new ArrayList<>();
         /** What earlier bills of this work have billed of it, in the unit of the item; null for nothing. */ BigDecimal before; /** It was billed in a unit that does not turn into this one, so that nothing can be subtracted. */ boolean clash;
+        /** For an item that is paid in stages: the payment schedule, the stages this bill bills, those its original does if it is a correction copy, and the quantity of the agreement. */
+        final List<Stage> plan=new ArrayList<>(); final java.util.Set<String> due=new java.util.LinkedHashSet<>(); java.util.Set<String> was; BigDecimal agreed;
+        /** What earlier bills of the agreement have billed: the stages with their percentages, the amount, and the quantity last measured. */
+        final java.util.Map<String,BigDecimal> done=new LinkedHashMap<>(); BigDecimal paid=BigDecimal.ZERO,last;
+        /** It goes by the quantity of the agreement, whatever is measured, as running bills do until the final one. */ boolean estimate;
+        /** The stages that any other bill has, and which one. */ final java.util.Map<String,String> taken=new LinkedHashMap<>();
         Entry(Item item) { this.item=item; }
+        boolean staged() { return !plan.isEmpty(); }
         Row row(String id) { for(Row row:rows) if(row.id.equals(id)) return row; return null; }
     }
 
@@ -127,6 +134,7 @@ final class Cobit {
     }
     static void remove(Book book,String key) {
         Entry entry=book.entry(key); if(entry==null) return;
+        if(entry.staged()) throw new Sealed("It is an item of the agreement. It is not printed while none of its stages is billed.");
         if(correction(book)) { for(Row row:new ArrayList<>(entry.rows)) unmeasure(book,entry,row.id); if(!entry.rows.isEmpty()) return; }
         for(Row row:entry.rows) if(row.mark.seal!=null) throw new Sealed("It has measurements taken on site, which cannot be deleted. Make a correction copy, or take their GPS tags off first.");
         book.entries.remove(entry);
@@ -150,11 +158,11 @@ final class Cobit {
 
     /** Makes this new book the correction copy of another: the same work and measurements, with every change to them marked. The original stays as it is. */
     static void correct(Book from,Book copy,int count) {
-        convert(from,copy,false,null); copy.kind=from.kind; copy.from=from.from; copy.date=from.date; copy.sheet=""; copy.taken=from.taken; copy.of=label(from); copy.number=from.number+"-C"+count; copy.net=from.net; copy.entries.clear();
-        for(Entry entry:from.entries) { Entry same=new Entry(entry.item.copy()); copy.entries.add(same); for(Row row:entry.rows) if(!row.mark.gone()) { Row one=new Row(row.id,row.cells.clone()); one.mark=row.mark.plain(); same.rows.add(one); } }
+        convert(from,copy,false,null); copy.kind=from.kind; copy.from=from.from; copy.date=from.date; copy.sheet=""; copy.taken=from.taken; copy.of=label(from); copy.number=from.number+"-C"+count; copy.net=from.net; copy.deal=from.deal; copy.agreement=from.agreement; copy.entries.clear();
+        for(Entry entry:from.entries) { Entry same=new Entry(entry.item.copy()); copy.entries.add(same); if(entry.staged()) { same.plan.addAll(Stage.copy(entry.plan)); same.due.addAll(entry.due); same.was=new java.util.LinkedHashSet<>(entry.due); same.agreed=entry.agreed; } for(Row row:entry.rows) if(!row.mark.gone()) { Row one=new Row(row.id,row.cells.clone()); one.mark=row.mark.plain(); same.rows.add(one); } }
     }
     static boolean correction(Book book) { return !book.of.isEmpty(); }
-    static int changed(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.change.isEmpty()) count++; return count; }
+    static int changed(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.change.isEmpty()) count++; for(Entry entry:book.entries) for(Claim one:claims(entry)) if(!one.change.isEmpty()) count++; return count; }
     /** The latest measurement that was taken on site, which is where the bill is tagged; null if none was. */
     static Seal latest(Book book) { Seal latest=null; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) latest=BillCode.later(latest,row.mark.seal); return latest; }
     static int measured(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) count++; return count; }
@@ -188,8 +196,9 @@ final class Cobit {
     static String label(Book book) { return (kind(book.kind)[2]+" "+book.number).trim(); }
 
     static final class Book {
+        /** An earlier bill of its agreement was the final one. */ boolean ended;
         final String id; final long created; /** When it was last changed; 0 if that was before 2.7, when it was not noted. */ long saved;
-        String work="",client="",number="",contractor="",date="",rates="",list="",kind="running",status="draft",/** The measurements from the site it was made from. */ sheet="",/** What ARTO signed when it sent them, with the fingerprint of its phone. */ taken="",/** The bill this is a correction copy of; empty in an original. */ of="",/** The estimate it was made from. */ from="",/** The client in the client list, if they are in it. */ clientId="",/** The project it is filed under; empty for none, null until it is looked up. */ project="",/** The agreement of the office it is billed by, whatever its version; empty for the contractor's own. */ office="",/** What was printed as the client when this was finalised. Later changes to the client leave it alone. */ billed=""; boolean imperial; /** It was finalised while three decimals were still in use. */ boolean exact; /** Percent taken off the total; null for none. */ BigDecimal discount;
+        String work="",client="",number="",contractor="",date="",rates="",list="",kind="running",status="draft",/** The measurements from the site it was made from. */ sheet="",/** What ARTO signed when it sent them, with the fingerprint of its phone. */ taken="",/** The bill this is a correction copy of; empty in an original. */ of="",/** The estimate it was made from. */ from="",/** The client in the client list, if they are in it. */ clientId="",/** The project it is filed under; empty for none, null until it is looked up. */ project="",/** The agreement of the office it is billed by, whatever its version; empty for the contractor's own. */ office="",/** The contract whose payment schedule it follows, whatever its version, and what that is called; empty for a bill of measured work. */ deal="",agreement="",/** What was printed as the client when this was finalised. Later changes to the client leave it alone. */ billed=""; boolean imperial; /** It was finalised while three decimals were still in use. */ boolean exact; /** Percent taken off the total; null for none. */ BigDecimal discount;
         /** It measures all work to date, and what earlier bills have billed is subtracted. Bills from before 2.6 do not. */ boolean net; /** The bills subtracted, as they are printed, and those left out because they are not finalised. */ final List<String> earlier=new ArrayList<>(),waiting=new ArrayList<>();
         final List<Entry> entries=new ArrayList<>();
         Book(String id,long created) { this.id=id; this.created=created; }
@@ -197,7 +206,7 @@ final class Cobit {
     }
 
     /** What an item comes to. The amount is null while a rate is missing or a measurement does not suit the unit. */
-    static final class Sum { /** All that is measured, and what of it this bill bills. */ BigDecimal measured=BigDecimal.ZERO,quantity=BigDecimal.ZERO,amount; int wrong; /** Something was subtracted. */ boolean less; }
+    static final class Sum { /** All that is measured, and what of it this bill bills. */ BigDecimal measured=BigDecimal.ZERO,quantity=BigDecimal.ZERO,amount; int wrong; /** Something was subtracted. */ boolean less; /** For an item paid in stages: the whole value of it, and what of that is due to date. */ BigDecimal value,due; /** It was measured here. */ boolean taken; }
     static final class Total { /** Before the discount, the discount, and what is left to pay. */ BigDecimal gross=BigDecimal.ZERO,less=BigDecimal.ZERO,amount; /** Items that could not be billed. */ int open; }
 
     private Cobit() { }
@@ -239,7 +248,8 @@ final class Cobit {
             BigDecimal quantity=quantity(row.cells,unit);
             if(quantity!=null) { sum.measured=sum.measured.add(quantity); any=true; }
         } catch(IllegalArgumentException | ArithmeticException error) { sum.wrong++; }
-        sum.quantity=sum.measured;
+        sum.quantity=sum.measured; sum.taken=any;
+        if(entry.staged()) { stages(entry,sum); return sum; }
         // An item that is not measured yet has not shrunk to nothing.
         if(any && entry.clash) sum.wrong++;
         if(any && entry.before!=null) { sum.quantity=sum.measured.subtract(entry.before); sum.less=true; }
@@ -247,10 +257,104 @@ final class Cobit {
         return sum;
     }
 
+    // Bills by a payment schedule
+
+    /** What is due to date for an item paid in stages, less what was billed before. Its quantity is what was measured, here or in an earlier bill, and until then that of the agreement. */
+    private static void stages(Entry entry,Sum sum) {
+        boolean known=sum.taken || entry.last!=null || entry.agreed!=null,asked=!entry.due.isEmpty() || !entry.estimate && (sum.taken || known && entry.paid.signum()!=0); int decimals=unit(entry.item).decimals;
+        if(!sum.taken) sum.quantity=sum.measured=known?(entry.last!=null?entry.last:entry.agreed).setScale(decimals,RoundingMode.HALF_UP):BigDecimal.ZERO;
+        if(entry.estimate) sum.quantity=entry.agreed.setScale(decimals,RoundingMode.HALF_UP);
+        if(sum.wrong==0 && known && entry.item.rate!=null) {
+            sum.value=sum.quantity.multiply(entry.item.rate).setScale(2,RoundingMode.HALF_UP); BigDecimal percent=BigDecimal.ZERO;
+            // A stage that was billed counts by the agreement as it is now, or as it was if it is no longer in it.
+            for(java.util.Map.Entry<String,BigDecimal> one:entry.done.entrySet()) { Stage now=Stage.of(entry.plan,one.getKey()); percent=percent.add(now==null?one.getValue():now.percent); }
+            for(String id:entry.due) { Stage now=Stage.of(entry.plan,id); if(now!=null && !entry.done.containsKey(id)) percent=percent.add(now.percent); }
+            sum.due=Stage.part(sum.value,percent);
+        }
+        if(!asked && sum.wrong==0) sum.amount=BigDecimal.ZERO.setScale(2); else if(sum.due!=null) sum.amount=sum.due.subtract(entry.paid);
+    }
+    /** One line of what is billed for an item paid in stages; `change` says what a correction copy did to it. A line without a stage settles what earlier bills charged. */
+    static final class Claim { final Stage stage; final BigDecimal amount; final String change; Claim(Stage stage,BigDecimal amount,String change) { this.stage=stage; this.amount=amount; this.change=change; } }
+    static final String SETTLED="Earlier stages, adjusted to this quantity and rate";
+    /** What this bill bills of an item, stage by stage. The lines that are not taken out add up to its amount. */
+    static List<Claim> claims(Entry entry) {
+        List<Claim> claims=new ArrayList<>(); if(!entry.staged()) return claims; Sum sum=sum(entry); BigDecimal left=sum.amount;
+        for(Stage stage:entry.plan) {
+            boolean here=entry.due.contains(stage.id),was=entry.was!=null && entry.was.contains(stage.id); if(!here && !was) continue;
+            BigDecimal amount=sum.value==null || entry.done.containsKey(stage.id)?null:Stage.part(sum.value,stage.percent); if(here && amount!=null && left!=null) left=left.subtract(amount);
+            claims.add(new Claim(stage,amount,here==was || entry.was==null?"":here?Mark.ADDED:Mark.GONE));
+        }
+        if(left==null || left.signum()==0) return claims;
+        // A paisa or two is only rounding, and goes to the last stage billed.
+        if(entry.paid.signum()==0 || left.abs().compareTo(new BigDecimal("0.05"))<=0) for(int i=claims.size()-1;i>=0;i--) { Claim one=claims.get(i); if(one.amount!=null && !one.change.equals(Mark.GONE)) { claims.set(i,new Claim(one.stage,one.amount.add(left),one.change)); return claims; } }
+        claims.add(new Claim(null,left,"")); return claims;
+    }
+    /** Where the quantity of an item paid in stages comes from. */
+    static String basis(Entry entry) {
+        Sum sum=sum(entry); boolean site=sum.taken || entry.last!=null;
+        if(entry.estimate) return "by the agreement"+(site?", measured "+figure(sum.measured,unit(entry.item))+" for the final bill":""); return site?"measured":"by the agreement, not measured yet";
+    }
+    static final String FINAL="final",WAITS="the final bill";
+    /** Whether a stage has to wait for the final bill. */
+    static boolean waits(Book book,Stage stage) { return stage.last() && book.kind.equals("running") && !book.ended; }
+    /** Makes it a bill of another type. A running bill does not keep a stage that has to wait. */
+    static void turn(Book book,String kind) { book.kind=kind(kind)[0]; for(Entry entry:book.entries) for(Stage stage:entry.plan) if(waits(book,stage)) entry.due.remove(stage.id); }
+    /** Whether an agreement has its final bill, be it a draft. */
+    static boolean closed(String deal,List<Book> all) { for(Book one:all) if(one.deal.equals(deal) && one.kind.equals(FINAL) && !correction(one)) return true; return false; }
+    /** Bills all the stages that are left, but the retention, which is due later. */
+    static void finish(Book book) { for(Phase phase:phases(book)) if(!phase.stage.retention()) for(Entry entry:phase.open) entry.due.add(phase.stage.id); }
+    /** Whether an item has a place in the print: one paid in stages only when something of it is billed. */
+    static boolean shown(Entry entry) { return !entry.staged() || !claims(entry).isEmpty(); }
+    /** Bills a stage of an item, or no longer. The advance is that of all the items together. */
+    static void claim(Book book,String key,String stage,boolean on) {
+        Entry entry=book.entry(key); if(entry==null || Stage.of(entry.plan,stage)==null) throw new IllegalArgumentException("That stage is no longer there");
+        if(Stage.of(entry.plan,stage).advance()) for(Entry other:book.entries) if(other!=entry && Stage.of(other.plan,stage)!=null) {
+            if(!on) other.due.remove(stage); else if(!other.taken.containsKey(stage) && !other.done.containsKey(stage) && other.item.rate!=null && (other.agreed!=null || other.last!=null || sum(other).taken)) other.due.add(stage);
+        }
+        if(!on) { entry.due.remove(stage); return; }
+        if(waits(book,Stage.of(entry.plan,stage))) throw new Sealed("That stage is billed only in the final bill."); if(entry.taken.containsKey(stage)) throw new Sealed("That stage is in "+entry.taken.get(stage)+" already."); entry.due.add(stage);
+    }
+    /** A stage that is still to be billed: the items it is open for, what each of them and all together would bill, and how many have no quantity or rate to bill it by. */
+    static final class Phase { final Stage stage; final List<Entry> open=new ArrayList<>(); final List<BigDecimal> each=new ArrayList<>(); BigDecimal all; int blank; Phase(Stage stage) { this.stage=stage; } }
+    /** The stages this new bill of an agreement could bill, in the order of its payment schedule. Those that every item has been billed for are left out. */
+    static List<Phase> phases(Book book) {
+        List<Phase> phases=new ArrayList<>(); List<Stage> plan=new ArrayList<>(); for(Entry entry:book.entries) for(Stage stage:entry.plan) if(Stage.of(plan,stage.id)==null) plan.add(stage);
+        for(Stage stage:plan) {
+            if(waits(book,stage)) continue; Phase phase=new Phase(stage);
+            for(Entry entry:book.entries) {
+                if(Stage.of(entry.plan,stage.id)==null || entry.due.contains(stage.id) || entry.done.containsKey(stage.id) || entry.taken.containsKey(stage.id)) continue;
+                entry.due.add(stage.id); Sum sum=sum(entry); entry.due.remove(stage.id); if(sum.amount==null) { phase.blank++; continue; }
+                Total total=new Total(); total.gross=sum.amount; phase.open.add(entry); phase.each.add(less(total,book.discount).amount);
+            }
+            Total total=new Total(); total.gross=BigDecimal.ZERO; for(Entry entry:phase.open) { entry.due.add(stage.id); total.gross=total.gross.add(sum(entry).amount); entry.due.remove(stage.id); } phase.all=less(total,book.discount).amount;
+            if(!phase.open.isEmpty() || phase.blank>0) phases.add(phase);
+        }
+        return phases;
+    }
+    /** Bills a completed stage for these items, or for every item it is open for. */
+    static void complete(Book book,String stage,java.util.Collection<String> items) {
+        for(Phase phase:phases(book)) if(phase.stage.id.equals(stage)) {
+            List<String> open=new ArrayList<>(); for(Entry entry:phase.open) open.add(entry.item.key);
+            if(phase.stage.advance()) items=null; if(items!=null && !open.containsAll(items)) throw new Sealed("That stage is billed already, or has no quantity yet."); if(items!=null) open.retainAll(items);
+            if(open.isEmpty()) throw new Sealed("That stage has no quantity or rate to bill it by yet."); for(String key:open) claim(book,key,stage,true); return;
+        }
+        throw new Sealed("That stage is billed already.");
+    }
+    /** Lays the items and the payment schedule of an agreement into its bill. What was measured and ticked stays, and so do items that are not in the agreement. */
+    static void follow(Book book,Contract contract) {
+        book.deal=contract.family; book.agreement=contract.label(); book.net=true; List<Entry> before=new ArrayList<>(book.entries); book.entries.clear();
+        for(Contract.Line line:contract.lines) {
+            Entry fresh=new Entry(line.item.copy()); fresh.plan.addAll(Stage.copy(contract.stages)); fresh.agreed=line.quantity; book.entries.add(fresh);
+            for(Entry old:before) if(old.item.key.equals(line.item.key)) { fresh.item.round=old.item.round; fresh.rows.addAll(old.rows); for(String id:old.due) if(Stage.of(fresh.plan,id)!=null) fresh.due.add(id); fresh.was=old.was; }
+        }
+        for(Entry old:before) if(book.entry(old.item.key)==null && (!old.staged() || !old.due.isEmpty() || !old.rows.isEmpty())) book.entries.add(old);
+    }
+
     /** Whether earlier bills can be subtracted from this one: from a running or a final bill, but a first and final one has none before it. */
     static boolean follows(Book book) { return book.office.isEmpty() && (book.kind.equals("running") || book.kind.equals("final")); }
-    /** The same name of work for the same client. */
+    /** The same payment schedule, or for measured work the same name of work for the same client. */
     private static boolean sameWork(Book one,Book other) {
+        if(!one.deal.isEmpty() || !other.deal.isEmpty()) return one.deal.equals(other.deal);
         if(!Client.same(one.work,other.work)) return false;
         return !one.clientId.isEmpty() && one.clientId.equals(other.clientId) || one.client.trim().equalsIgnoreCase(other.client.trim());
     }
@@ -261,26 +365,49 @@ final class Cobit {
      * earlier date, or made earlier on the same day. The latest finalised correction copy of one stands in its place.
      */
     static void subtract(Book book,List<Book> all) {
-        book.earlier.clear(); book.waiting.clear(); for(Entry entry:book.entries) { entry.before=null; entry.clash=false; }
-        if(!book.net || !follows(book)) return;
+        book.earlier.clear(); book.waiting.clear(); book.ended=false; for(Entry entry:book.entries) { entry.before=null; entry.clash=false; entry.done.clear(); entry.paid=BigDecimal.ZERO; entry.last=null; entry.taken.clear(); entry.estimate=entry.staged() && entry.agreed!=null && book.kind.equals("running"); }
         // A correction copy stands where its original does.
         Book place=book; if(correction(book)) for(Book other:all) if(!correction(other) && corrects(book,other)) place=other;
-        List<Book> before=new ArrayList<>(); for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && other.kind.equals("running") && other.office.isEmpty() && !correction(other) && sameWork(other,book) && earlier(other,place)) before.add(other);
+        if(!book.deal.isEmpty()) for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && !correction(other) && !estimate(other) && sameWork(other,book)) {
+            Book counts=counting(other,book,all); for(Entry one:counts.entries) { Entry here=book.entry(one.item.key); if(here!=null) for(String id:one.due) here.taken.put(id,label(counts)); }
+        }
+        if(!book.net || !follows(book)) return;
+        List<Book> before=new ArrayList<>(); for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && (other.kind.equals("running") || !book.deal.isEmpty() && other.kind.equals(FINAL)) && other.office.isEmpty() && !correction(other) && sameWork(other,book) && earlier(other,place)) before.add(other);
         before.sort((a,b)->a.date.equals(b.date)?Long.compare(a.created,b.created):a.date.compareTo(b.date));
         for(Book other:before) {
             if(!locked(other)) { book.waiting.add(dated(other)); continue; }
-            Book counts=other; for(Book copy:all) if(!copy.id.equals(book.id) && locked(copy) && corrects(copy,other) && (counts==other || copy.created>counts.created)) counts=copy;
+            Book counts=counting(other,book,all);
+            // From the final bill on, the quantity measured at site counts.
+            if(!book.deal.isEmpty() && counts.kind.equals(FINAL)) book.ended=true; if(book.ended) for(Entry entry:book.entries) entry.estimate=false;
             book.earlier.add(dated(counts));
             for(Entry billed:counts.entries) {
-                Sum sum=sum(billed); if(sum.amount==null || sum.quantity.signum()==0) continue;
+                Sum sum=sum(billed); if(sum.amount==null) continue;
                 Entry here=book.entry(billed.item.key);
+                if(billed.staged()) {
+                    if(here==null || !here.staged()) continue;
+                    for(String id:billed.due) { Stage stage=Stage.of(billed.plan,id); if(stage!=null) here.done.put(id,stage.percent); }
+                    here.paid=here.paid.add(sum.amount); if(sum.taken || billed.last!=null) here.last=sum.measured; continue;
+                }
+                if(sum.quantity.signum()==0) continue; if(here!=null && here.staged()) here=null;
                 // The same item from another list has another key.
-                if(here==null) for(Entry entry:book.entries) if(here==null && Client.same(entry.item.name,billed.item.name) && unit(entry.item).name.equals(unit(billed.item).name) && counts.entry(entry.item.key)==null) here=entry;
+                if(here==null) for(Entry entry:book.entries) if(here==null && !entry.staged() && Client.same(entry.item.name,billed.item.name) && unit(entry.item).name.equals(unit(billed.item).name) && counts.entry(entry.item.key)==null) here=entry;
                 if(here==null) continue;
                 BigDecimal quantity=turned(sum.quantity,unit(billed.item),unit(here.item)); if(quantity==null) here.clash=true; else here.before=here.before==null?quantity:here.before.add(quantity);
             }
         }
     }
+    /** The bill that has what this one bills by stages as measured work, so that it may be billed twice; empty if none has. */
+    static String twice(Book book,List<Book> all) {
+        if(!book.deal.isEmpty()) for(Book other:all) {
+            if(!other.deal.isEmpty() || !other.office.isEmpty() || estimate(other) || correction(other)) continue;
+            if(!(book.project!=null && !book.project.isEmpty() && book.project.equals(other.project)) && !(Client.same(book.work,other.work) && Client.same(book.client,other.client))) continue;
+            for(Entry mine:book.entries) if(mine.staged() && !mine.due.isEmpty()) for(Entry one:counting(other,book,all).entries)
+                if(sum(one).measured.signum()!=0 && (one.item.key.equals(mine.item.key) || Client.same(one.item.name,mine.item.name) && unit(one.item).name.equals(unit(mine.item).name))) return label(other);
+        }
+        return "";
+    }
+    /** The latest finalised correction copy of a bill, or the bill itself. A copy that is `but` does not count. */
+    private static Book counting(Book bill,Book but,List<Book> all) { Book counts=bill; for(Book copy:all) if(!copy.id.equals(but.id) && locked(copy) && corrects(copy,bill) && (counts==bill || copy.created>counts.created)) counts=copy; return counts; }
     private static String dated(Book book) { return label(book)+" of "+BillPdf.day(book.date); }
     /** A quantity in another unit; null if one does not turn into the other. */
     private static BigDecimal turned(BigDecimal quantity,Unit from,Unit to) {
@@ -291,6 +418,7 @@ final class Cobit {
     /** What was taken off an item, for the line under it; empty if nothing was. */
     static String lessBefore(Entry entry) {
         Sum sum=sum(entry); Unit unit=unit(entry.item);
+        if(entry.staged()) return entry.paid.signum()==0 || sum.due==null?"":"Due to date ₹ "+money(sum.due)+", less billed before ₹ "+money(entry.paid);
         if(entry.clash) return "Billed before in another unit, so it cannot be subtracted";
         return sum.less && sum.wrong==0?"To date "+figure(sum.measured,unit)+", less billed before "+figure(entry.before,unit):"";
     }
@@ -320,6 +448,8 @@ final class Cobit {
     static int apply(Book book,ItemList list) {
         int missing=0;
         for(Entry entry:book.entries) {
+            // The agreement says what an item paid in stages costs.
+            if(entry.staged()) continue;
             Item item=list.item(entry.item.key);
             if(item==null || item.rate==null && entry.item.rate!=null) missing++; else { int round=entry.item.round; entry.item=item.copy(); entry.item.round=round; }
         }

@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** The contracts on the phone. One is edited a level at a time: the client, the rates, the materials or the terms. */
+/** The contracts on the phone. One is edited a level at a time: the client, the rates, the materials, the terms or the payment schedule. */
 final class ContractPages {
     private final CobitView view;
     private final CobitStore store;
@@ -47,6 +47,7 @@ final class ContractPages {
     boolean show() {
         Contract contract=open==null?null:store.contract(open);
         if(contract==null) { open=null; return false; }
+        if(level>=contract.levels()) level=0;
         List<String> changes=store.changes(contract); List<Contract> versions=store.versions(contract.family);
         LinearLayout header=view.heading(contract.title(),about(contract)+(changes==null || changes.isEmpty()?"":"  ·  changes "+String.join(", ",changes).toLowerCase(java.util.Locale.ROOT)),()->{ level=0; view.refresh(); });
         LinearLayout strip=view.strip();
@@ -56,13 +57,13 @@ final class ContractPages {
             view.menu("Versions",names,actions);
         }),new LayoutParams(-2,view.dp(Md.TOUCH)));
         if(contract.office()) strip.addView(view.action("New bill",Md.PRIMARY,()->view.officeBill(contract)),new LayoutParams(-2,view.dp(Md.TOUCH)));
-        else strip.addView(view.action("New version",Md.PRIMARY,()->next(contract)),new LayoutParams(-2,view.dp(Md.TOUCH))); strip.addView(new View(view.activity),new LayoutParams(0,1,1));
+        else { if(contract.staged()) strip.addView(view.action("New bill",Md.PRIMARY,()->view.stageBill(contract)),new LayoutParams(-2,view.dp(Md.TOUCH))); strip.addView(view.action("New version",Md.PRIMARY,()->next(contract)),new LayoutParams(-2,view.dp(Md.TOUCH))); } strip.addView(new View(view.activity),new LayoutParams(0,1,1));
         view.stamp(strip,contract.status,()->{ if(contract.office()) Md.toast(view,THERE); else view.status(to->store.setContractStatus(contract.id,to)); });
         header.addView(view.icon("ic_share","Share PDF",Md.PRIMARY,()->{ Contract now=store.contract(contract.id); if(now!=null) view.send(BillPdf.fileName(now),BillPdf.of(now,store)); }),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
         header.addView(view.icon("ic_more","More",Md.ON_SURFACE_VARIANT,()->view.menu(contract.title(),new String[]{"Edit client","Edit work",view.projects().name(contract.project).isEmpty()?"Put in a project":"Project: "+view.projects().name(contract.project),"Make a material list","Send rate list to the site","Delete this version"},()->locked(contract,this::client),()->locked(contract,this::work),()->project(contract),()->view.materials().make(contract,""),()->rateList(contract.id),
             ()->Popup.confirm(view.activity,"Delete "+contract.label()+"?",contract.office()?"COBIT on the PC keeps it. Without any version here, it is not kept up to date any more.":"Other versions stay. It cannot be brought back.","Keep","Delete",()->{ open=null; store.deleteContract(contract.id); }))),new LayoutParams(view.dp(Md.TOUCH),view.dp(Md.TOUCH)));
 
-        String[] names=new String[Contract.LEVELS.length]; for(int i=0;i<names.length;i++) names[i]=Contract.LEVELS[i];
+        String[] names=new String[contract.levels()]; for(int i=0;i<names.length;i++) names[i]=Contract.LEVELS[i];
         view.addView(Popup.tabs(view.activity,names,level,at->{ level=at; view.refresh(); }),new LayoutParams(-1,view.dp(Md.TOUCH)));
         LinearLayout levels=view.strip();
         if(!contract.locked()) {
@@ -71,10 +72,11 @@ final class ContractPages {
                 DiscountEditor.show(view.activity,total==null?BigDecimal.ZERO:total.gross,now.discount,typed->edit(c->c.discount=Cobit.percent(typed))); }),new LayoutParams(-2,-1)); levels.addView(view.action("Take rates",Md.PRIMARY,this::take),new LayoutParams(-2,-1)); levels.addView(view.action("Add item",Md.PRIMARY,()->line(contract.lines.size()+1,null)),new LayoutParams(-2,-1)); }
             if(level==2) levels.addView(view.action("Add material",Md.PRIMARY,()->material(null)),new LayoutParams(-2,-1));
             if(level==3) levels.addView(view.action("Add clause",Md.PRIMARY,()->clause(contract.clauses.size()+1,null)),new LayoutParams(-2,-1));
+            if(level==4) { if(contract.stages.isEmpty()) levels.addView(view.action("Use the usual stages",Md.PRIMARY,()->edit(c->{ if(c.stages.isEmpty()) c.stages.addAll(Stage.usual(CobitStore::id)); })),new LayoutParams(-2,-1)); levels.addView(view.action("Add stage",Md.PRIMARY,()->stage(null)),new LayoutParams(-2,-1)); }
         } else { TextView note=view.label(contract.office()?"From COBIT on the PC, where it is changed.":"Finalised. Make a new version to change it.",Type.CAPTION,Md.SUCCESS,500); note.setPadding(view.dp(4),0,0,0); CobitView.most(note,2); levels.addView(note,new LayoutParams(0,-1,1)); levels.addView(view.action("Send rate list",Md.PRIMARY,()->rateList(contract.id)),new LayoutParams(-2,-1)); }
         LinearLayout body=view.column();
-        if(level==0) parties(body,contract); if(level==1) lines(body,contract); if(level==2) materials(body,contract); if(level==3) clauses(body,contract);
-        if(level!=1) view.addPage(view.surface(body));
+        if(level==0) parties(body,contract); if(level==1) lines(body,contract); if(level==2) materials(body,contract); if(level==3) clauses(body,contract); if(level==4) stages(body,contract);
+        if(level!=1 && level!=4) view.addPage(view.surface(body));
         return true;
     }
 
@@ -170,6 +172,35 @@ final class ContractPages {
             if(typed[0].isEmpty()) c.materials.removeIf(now->now.id.equals(one.id));
             for(Contract.Material now:c.materials) if(now.id.equals(one.id)) { now.name=typed[0]; now.grade=typed[1]; }
         }));
+    }
+
+    // Level 5: the payment schedule
+
+    private void stages(LinearLayout body,Contract contract) {
+        Table plan=new Table(view.activity,new float[]{.45f,4.2f,1.2f},"clr").head("Sl","Stage","Part"); body.addView(plan,new LayoutParams(-1,-2));
+        if(contract.stages.isEmpty()) plan.none("No payment schedule. The work is paid as it is measured. Use the usual stages, or add your own.");
+        for(int i=0;i<contract.stages.size();i++) { Stage one=contract.stages.get(i); int at=i; plan.row(Md.ON_SURFACE,()->locked(contract,()->stage(one,at)),String.valueOf(i+1),one.name,one.part()); }
+        String off=Stage.off(contract.stages); if(!contract.stages.isEmpty()) plan.foot(null,off.isEmpty()?"The whole value":off,Stage.all(contract.stages).stripTrailingZeros().toPlainString()+"%",off.isEmpty()?Md.ON_SURFACE:Md.ERROR);
+        // What that comes to for each item, such as a floor.
+        int open=0; if(contract.staged()) for(Contract.Line line:contract.lines) {
+            BigDecimal worth=contract.worth(line); if(worth==null) { open++; continue; } Table table=new Table(view.activity,new float[]{3.2f,1,1.8f},"lrr"); table.title(line.item.name,""); List<BigDecimal> due=Stage.split(worth,contract.stages);
+            for(int i=0;i<due.size();i++) table.row(Md.ON_SURFACE,null,contract.stages.get(i).name,contract.stages.get(i).part(),Cobit.money(due.get(i)));
+            table.foot(null,"Value","₹ "+Cobit.money(worth),Md.ON_SURFACE); LayoutParams room=new LayoutParams(-1,-2); room.setMargins(0,view.dp(Md.GAP),0,0); body.addView(table,room);
+        }
+        view.addView(view.scroll(body),new LayoutParams(-1,0,1));
+        view.foot("Value of these quantities",contract.value().isEmpty()?"Not known":contract.value(),(open==0?"":open==1?"1 item has no quantity or rate yet. ":open+" items have no quantity or rate yet. ")+"GST and other taxes are not included",false,contract.discount==null?"":"less "+Cobit.percent(contract.discount)+"%",null);
+    }
+    private void stage(Stage one,int at) {
+        String id=one.id; List<String> names=new java.util.ArrayList<>(); List<Runnable> actions=new java.util.ArrayList<>(); names.add("Edit"); actions.add(()->stage(one));
+        if(at>0) { names.add("Move up"); actions.add(()->edit(c->{ Stage now=Stage.of(c.stages,id); int from=c.stages.indexOf(now); if(from>0) { c.stages.remove(from); c.stages.add(from-1,now); } })); }
+        names.add("Delete"); actions.add(()->edit(c->c.stages.removeIf(now->now.id.equals(id)))); view.menu(one.name,names.toArray(new String[0]),actions.toArray(new Runnable[0]));
+    }
+    private void stage(Stage one) {
+        FormEditor.show(view.activity,one==null?"New stage":"Edit stage",new String[]{"Stage","Part of the value, in percent"},one==null?new String[]{"",""}:new String[]{one.name,one.percent.stripTrailingZeros().toPlainString()},typed->{
+            if(typed[0].isEmpty() && typed[1].isEmpty()) return; if(typed[0].isEmpty()) { Md.toast(view,"A stage needs a name"); return; }
+            BigDecimal percent; try { percent=Stage.percent(typed[1]); } catch(IllegalArgumentException no) { Md.toast(view,no.getMessage()); return; }
+            edit(c->{ Stage now=one==null?null:Stage.of(c.stages,one.id); if(now==null) c.stages.add(new Stage(CobitStore.id(),typed[0],percent)); else { now.name=typed[0]; now.percent=percent; } });
+        });
     }
 
     // Level 4: the terms

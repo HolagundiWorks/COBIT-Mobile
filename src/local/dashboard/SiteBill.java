@@ -60,11 +60,14 @@ final class SiteBill {
     }
     /** Only the rates and measurements, for a bill made from an earlier copy of the same file. */
     static void measure(Cobit.Book bill,Contract contract,SiteFile file) {
-        bill.rates=contract.label(); bill.list=contract.office()?contract.id:""; bill.sheet=file.sheet; bill.taken=file.by; bill.from=contract.code+(file.name.isEmpty()?"":", "+file.name); java.util.Map<String,Integer> rounds=new java.util.HashMap<>(); for(Cobit.Entry entry:bill.entries) rounds.put(entry.item.key,entry.item.round); bill.entries.clear();
+        bill.rates=contract.label(); bill.list=contract.office()?contract.id:""; bill.sheet=file.sheet; bill.taken=file.by; bill.from=contract.code+(file.name.isEmpty()?"":", "+file.name); java.util.Map<String,Integer> rounds=new java.util.HashMap<>(); for(Cobit.Entry entry:bill.entries) rounds.put(entry.item.key,entry.item.round); List<Cobit.Entry> before=new ArrayList<>(bill.entries); bill.entries.clear();
         for(Contract.Line line:contract.lines) {
             List<SiteFile.Row> rows=file.rows(line.item.key); if(rows.isEmpty()) continue;
             Cobit.Entry entry=new Cobit.Entry(line.item.copy()); entry.item.round=rounds.getOrDefault(line.item.key,0); for(SiteFile.Row row:rows) { Cobit.Row one=new Cobit.Row(row.id,row.cells.clone()); one.mark=row.mark.copy(); if(file.by.isEmpty()) one.mark.by=""; entry.rows.add(one); } bill.entries.add(entry);
         }
+        if(!contract.staged()) return;
+        // Measuring a floor does not say which of its stages are complete: the contractor ticks those in the bill, and keeps what was ticked.
+        Cobit.follow(bill,contract); for(Cobit.Entry old:before) { Cobit.Entry now=bill.entry(old.item.key); if(now!=null) for(String id:old.due) if(Stage.of(now.plan,id)!=null) now.due.add(id); }
     }
 
     /** P, the financial year, and a number that no project or contract has: P26001. Another contractor's first project has the same one, which is why the file carries more than the code. */

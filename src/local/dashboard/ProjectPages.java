@@ -95,9 +95,15 @@ final class ProjectPages {
     private void make(String project) {
         view.menu("New in this project",new String[]{"Estimate","Agreement","Bill","Material list"},()->view.newBook(true,project),()->view.newContract(project),()->bill(project),()->view.materials().make(null,project));
     }
-    /** From the agreement of the PC if the project has one, so that the bill can go back there. */
-    private void bill(String project) {
-        List<Contract> from=store.ofOffice(project); if(from.isEmpty()) { view.newBook(false,project); return; } if(from.size()==1) { view.officeBill(from.get(0)); return; }
+    /** From the agreement of the PC if the project has one, so that the bill can go back there. One that is paid in stages is offered too. */
+    void bill(String project) {
+        List<Contract> from=store.ofOffice(project),paid=store.ofStages(project);
+        if(!paid.isEmpty()) {
+            List<String> names=new ArrayList<>(); List<Runnable> actions=new ArrayList<>(); for(Contract one:paid) { names.add("A completed stage of "+one.label()); actions.add(()->view.stageBill(one)); }
+            for(Contract one:from) { names.add(one.title()+"  ·  "+one.label()); actions.add(()->view.officeBill(one)); } names.add("Other work, as measured"); actions.add(()->view.newBook(false,project));
+            view.menu("What does this bill?",names.toArray(new String[0]),actions.toArray(new Runnable[0])); return;
+        }
+        if(from.isEmpty()) { view.newBook(false,project); return; } if(from.size()==1) { view.officeBill(from.get(0)); return; }
         String[] names=new String[from.size()]; Runnable[] actions=new Runnable[names.length]; for(int i=0;i<names.length;i++) { Contract one=from.get(i); names[i]=one.title()+"  ·  "+one.label(); actions[i]=()->view.officeBill(one); }
         view.menu("Bill for which agreement?",names,actions);
     }

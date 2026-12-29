@@ -270,7 +270,7 @@ final class CobitWeb {
         }
         JSONArray contracts=new JSONArray(),clients=new JSONArray(),types=new JSONArray(); java.util.Set<String> families=new java.util.HashSet<>();
         for(Contract one:agreed) contracts.put(new JSONObject().put("id",one.id).put("latest",families.add(one.family)).put("office",one.office()).put("work",one.title()).put("client",one.get("client")).put("clientId",one.clientId).put("project",one.project).put("label",one.label()).put("code",one.code).put("number",one.get("number")).put("version",one.version)
-            .put("type",Contract.type(one.type)[1]).put("status",one.status).put("date",BillPdf.day(one.date)).put("total",one.total()==null?"":Cobit.money(one.total().amount)));
+            .put("type",Contract.type(one.type)[1]).put("status",one.status).put("date",BillPdf.day(one.date)).put("total",one.total()==null?"":Cobit.money(one.total().amount)).put("staged",one.staged() && one==Contract.standing(of(agreed,one.family))));
         for(Client one:store.clients()) clients.put(new JSONObject().put("id",one.id).put("fields",new JSONObject(one.fields)));
         for(String[] type:Contract.TYPES) types.put(new JSONObject().put("type",type[0]).put("name",type[1]));
         JSONArray sheets=new JSONArray(); for(Materials.Sheet one:store.sheets()) sheets.put(sheet(one).put("fits",Project.like(one,agreed,known)));
@@ -283,6 +283,7 @@ final class CobitWeb {
         return new JSONObject().put("version",CobitBrand.version(context)).put("developer",Maker.NAME).put("mail",Maker.MAIL).put("site",CobitBrand.SITE).put("kinds",kinds).put("statuses",statuses).put("projectStatuses",stages).put("terms",String.join("\n",store.terms())).put("logo",store.logoVersion()).put("change",change).put("imperial",store.imperial()).put("daily",DailyBackup.on(context)).put("phoneCopy",DailyBackup.about(context,false)).put("phoneWrong",DailyBackup.wrong(context,false)).put("driveCopy",DailyBackup.about(context,true)).put("driveWrong",DailyBackup.wrong(context,true)).put("projects",projects).put("projectFields",about).put("contracts",contracts).put("clients",clients).put("types",types).put("clientFields",reach).put("levels",new JSONArray(java.util.Arrays.asList(Contract.LEVELS))).put("books",books).put("lists",lists).put("units",new JSONArray(Cobit.UNITS.keySet())).put("profile",profile).put("trades",trades).put("tradeNote",Trades.NOTE).put("sheets",sheets);
     }
 
+    private static java.util.List<Contract> of(java.util.List<Contract> all,String family) { java.util.List<Contract> versions=new java.util.ArrayList<>(all); versions.removeIf(one->!one.family.equals(family)); return versions; }
     /** The materials of every trade with their usual sizes, grades and makes, which stay the same while the app runs. */
     private JSONObject materials() throws JSONException {
         JSONArray trades=new JSONArray();
@@ -317,7 +318,10 @@ final class CobitWeb {
         for(Contract.Clause one:contract.clauses) clauses.put(new JSONObject().put("key",one.id).put("title",one.title).put("text",one.text));
         for(Contract one:store.versions(contract.family)) versions.put(new JSONObject().put("id",one.id).put("version",one.version).put("status",one.status));
         java.util.List<String> changes=store.changes(contract); Cobit.Total total=contract.total();
-        return new JSONObject().put("id",contract.id).put("title",contract.title()).put("project",contract.project).put("code",contract.code).put("label",contract.label()).put("type",Contract.type(contract.type)[1]).put("version",contract.version).put("status",contract.status).put("date",contract.date).put("from",contract.from)
+        JSONArray stages=new JSONArray(),floors=new JSONArray(); for(Stage one:contract.stages) stages.put(new JSONObject().put("key",one.id).put("name",one.name).put("percent",one.percent.stripTrailingZeros().toPlainString()));
+        if(contract.staged()) for(Contract.Line line:contract.lines) { BigDecimal worth=contract.worth(line); if(worth==null) continue; JSONArray due=new JSONArray(); for(BigDecimal one:Stage.split(worth,contract.stages)) due.put(Cobit.money(one)); floors.put(new JSONObject().put("name",line.item.name).put("value",Cobit.money(worth)).put("due",due)); }
+        return new JSONObject().put("levels",contract.levels()).put("stages",stages).put("floors",floors).put("whole",Stage.all(contract.stages).stripTrailingZeros().toPlainString()).put("off",Stage.off(contract.stages)).put("staged",contract.staged())
+            .put("id",contract.id).put("title",contract.title()).put("project",contract.project).put("code",contract.code).put("label",contract.label()).put("type",Contract.type(contract.type)[1]).put("version",contract.version).put("status",contract.status).put("date",contract.date).put("from",contract.from)
             .put("fields",fields).put("lines",lines).put("materials",materials).put("clauses",clauses).put("versions",versions).put("office",contract.office()).put("changes",changes==null?"":String.join(", ",changes).toLowerCase(Locale.ROOT)).put("discount",Cobit.percent(contract.discount)).put("gross",total==null?"":Cobit.money(total.gross)).put("less",total==null?"":Cobit.money(total.less)).put("total",total==null?"":Cobit.money(total.amount)).put("file",BillPdf.fileName(contract));
     }
 
@@ -338,11 +342,13 @@ final class CobitWeb {
                     .put("was",mark.was==null?"":(mark.was[0].equals(row.cells[0]) || mark.was[0].isEmpty()?"":mark.was[0]+", ")+Cobit.sizes(entry.item,mark.was,book.imperial,false)+(mark.wasSeal==null?"":", on site "+mark.wasSeal.about()))
                     .put("billed",Cobit.grown(entry.item,row.cells) && !mark.gone()?Cobit.sizes(entry.item,row.cells,book.imperial,true):"").put("id",row.id).put("cells",cells).put("quantity",quantity).put("problem",problem));
             }
-            entries.put(shape(new JSONObject(),entry.item,book.imperial).put("round",unit.round==null?0:entry.item.round).put("rounds",unit.dimensions>0 && !unit.steel).put("key",entry.item.key).put("name",entry.item.name).put("unit",unit.name).put("rate",entry.item.rate==null?"":Cobit.money(entry.item.rate))
-                .put("quantity",sum.wrong>0?"":Cobit.figure(sum.quantity,unit)).put("less",Cobit.lessBefore(entry)).put("under",entry.clash || sum.less && sum.quantity.signum()<0).put("amount",sum.amount==null?"":Cobit.money(sum.amount)).put("rows",rows));
+            JSONArray plan=new JSONArray(); for(Stage one:entry.plan) { boolean here=entry.due.contains(one.id); plan.put(new JSONObject().put("key",one.id).put("name",one.name).put("part",one.part()).put("amount",sum.value==null?"":Cobit.money(Stage.part(sum.value,one.percent))).put("here",here).put("other",entry.taken.containsKey(one.id)?entry.taken.get(one.id):entry.done.containsKey(one.id)?"an earlier bill":!here && Cobit.waits(book,one)?Cobit.WAITS:"")
+                .put("change",entry.was==null || entry.was.contains(one.id)==here?"":here?Mark.ADDED:Mark.GONE)); }
+            entries.put(shape(new JSONObject(),entry.item,book.imperial).put("plan",plan).put("value",sum.value==null?"":Cobit.money(sum.value)).put("by",entry.staged()?Cobit.basis(entry):"").put("round",unit.round==null?0:entry.item.round).put("rounds",unit.dimensions>0 && !unit.steel).put("key",entry.item.key).put("name",entry.item.name).put("unit",unit.name).put("rate",entry.item.rate==null?"":Cobit.money(entry.item.rate))
+                .put("site",sum.wrong>0?"":Cobit.figure(entry.staged()?sum.measured:sum.quantity,unit)).put("quantity",sum.wrong>0?"":Cobit.figure(sum.quantity,unit)).put("less",Cobit.lessBefore(entry)).put("under",entry.clash || sum.less && sum.quantity.signum()<0).put("amount",sum.amount==null?"":Cobit.money(sum.amount)).put("rows",rows));
         }
         Cobit.Total total=Cobit.total(book);
-        return new JSONObject().put("of",book.of).put("correction",Cobit.correction(book)).put("changes",Cobit.changed(book)).put("sealed",Cobit.sealed(book)).put("id",book.id).put("project",book.project).put("work",book.work).put("client",book.client).put("number",book.number).put("label",Cobit.label(book)).put("kind",book.kind).put("estimate",Cobit.estimate(book)).put("status",book.status).put("from",book.from).put("year",Cobit.year(book.date)).put("date",book.date)
+        return new JSONObject().put("deal",!book.deal.isEmpty()).put("agreement",book.agreement).put("of",book.of).put("correction",Cobit.correction(book)).put("changes",Cobit.changed(book)).put("sealed",Cobit.sealed(book)).put("id",book.id).put("project",book.project).put("work",book.work).put("client",book.client).put("number",book.number).put("label",Cobit.label(book)).put("kind",book.kind).put("estimate",Cobit.estimate(book)).put("status",book.status).put("from",book.from).put("year",Cobit.year(book.date)).put("date",book.date)
             .put("imperial",book.imperial).put("rates",book.rates).put("list",book.list).put("file",BillPdf.fileName(book)).put("entries",entries).put("discount",Cobit.percent(book)).put("gross",Cobit.money(total.gross)).put("less",Cobit.money(total.less)).put("total",Cobit.money(total.amount)).put("open",total.open).put("taken",store.taken(book)).put("office",book.office.isEmpty()?JSONObject.NULL:office(book))
             .put("follows",Cobit.follows(book)).put("net",book.net).put("earlier",String.join(", ",book.earlier)).put("waiting",String.join(", ",book.waiting)).put("shrunk",Cobit.locked(book)?"":Cobit.shrunk(book));
     }
@@ -365,6 +371,27 @@ final class CobitWeb {
         switch(ask.getString("act")) {
             case "newBook": answer.put("id",store.addBook(ask.optBoolean("estimate"),ask.optString("project")).id); break;
             case "officeBill": { Contract from=found(store.contract(id)); if(!from.office()) throw new Refused(409,"That agreement is not from the PC"); answer.put("id",found(Office.bill(context,from.family)).id); break; }
+            case "phases": {
+                JSONArray all=new JSONArray(); for(Cobit.Phase one:found(store.phases(id))) {
+                    JSONArray open=new JSONArray(); for(int i=0;i<one.open.size();i++) open.put(new JSONObject().put("key",one.open.get(i).item.key).put("name",one.open.get(i).item.name).put("amount",Cobit.money(one.each.get(i))));
+                    all.put(new JSONObject().put("key",one.stage.id).put("name",one.stage.name).put("part",one.stage.part()).put("advance",one.stage.advance()).put("amount",Cobit.money(one.all)).put("open",open));
+                }
+                answer.put("phases",all).put("closed",store.closed(id)); break;
+            }
+            case "stageBill": {
+                JSONArray named=ask.optJSONArray("items"); java.util.List<String> items=named==null?null:new java.util.ArrayList<>(); if(named!=null) for(int i=0;i<named.length();i++) items.add(named.getString(i));
+                Cobit.Book made=found(store.stageBill(id,ask.optString("stage"),items)); answer.put("id",made.id).put("label",Cobit.label(made)).put("total",Cobit.money(Cobit.total(made).amount)).put("twice",store.twice(made)); break;
+            }
+            case "follow": answer.put("label",found(store.follow(id))); break;
+            case "claim": { boolean on=ask.getBoolean("value"); String stage=ask.getString("stage"); kept(store.editBook(id,book->Cobit.claim(book,key,stage,on))); break; }
+            case "stage": {
+                String name=text(ask,"name",200),made=key.isEmpty()?CobitStore.id():key; BigDecimal percent=Stage.percent(text(ask,"percent",10)); boolean[] there={key.isEmpty()}; if(name.isEmpty()) throw new Refused(422,"A stage needs a name");
+                kept(store.editContract(id,one->{ if(!one.schedules()) throw new IllegalArgumentException("Only a unit rate contract is paid in stages"); Stage now=Stage.of(one.stages,made); if(now!=null) { now.name=name; now.percent=percent; there[0]=true; } else if(key.isEmpty()) one.stages.add(new Stage(made,name,percent)); }));
+                kept(there[0]); answer.put("key",made); break;
+            }
+            case "stageUp": kept(store.editContract(id,one->{ Stage now=Stage.of(one.stages,key); int at=one.stages.indexOf(now); if(at>0) { one.stages.remove(at); one.stages.add(at-1,now); } })); break;
+            case "deleteStage": kept(store.editContract(id,one->one.stages.removeIf(now->now.id.equals(key)))); break;
+            case "usualStages": kept(store.editContract(id,one->{ if(one.schedules() && one.stages.isEmpty()) one.stages.addAll(Stage.usual(CobitStore::id)); })); break;
             case "status": kept(store.setStatus(id,ask.getString("value"))); break;
             case "convert": answer.put("id",found(store.convert(id,ask.getString("kind"),ask.getBoolean("measures"))).id); break;
             case "client": {
@@ -565,10 +592,10 @@ final class CobitWeb {
             case "work": book.work=value; break;
             case "client": book.client=value; break;
             case "number": book.number=value; break;
-            case "kind": if(Cobit.estimate(book) || value.equals(Cobit.ESTIMATE)) throw new IllegalArgumentException("Not a bill"); book.kind=Cobit.kind(value)[0]; break;
+            case "kind": if(Cobit.estimate(book) || value.equals(Cobit.ESTIMATE)) throw new IllegalArgumentException("Not a bill"); Cobit.turn(book,value); break;
             case "discount": if(!book.office.isEmpty() && !value.trim().isEmpty()) throw new IllegalArgumentException("The agreement from the office has no discount"); book.discount=Cobit.percent(value); break;
             case "date": book.date=value; break;
-            case "net": book.net=value.equals("yes"); break;
+            case "net": if(!book.deal.isEmpty()) throw new IllegalArgumentException("A bill by a payment schedule always follows the earlier ones"); book.net=value.equals("yes"); break;
             default: throw new IllegalArgumentException("No such field");
         }
     }

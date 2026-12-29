@@ -21,6 +21,7 @@ final class SiteNotes {
         return of(here,total,notes);
     }
     private static String of(CobitStore.Arrival here,Cobit.Total total,java.util.List<String> notes) {
+        if(!here.bill.deal.isEmpty()) notes.add("This agreement is paid in stages. Open the bill and tick the stages that are complete; until then nothing is billed for them.");
         if(here.before!=null) notes.add("An earlier copy of these is in "+Cobit.label(here.before)+". Its measurements and rates are replaced; the rest of it stays.");
         if(here.newer!=null) notes.add(here.newer.label()+" was finalised after the rate list was sent. These rates are of "+here.contract.label()+", by which the work was measured.");
         return String.join("\n",notes);

@@ -102,16 +102,19 @@ final class BillPdf {
         newPage();
         letterhead(name,Cobit.letterhead(profile),CobitLogo.picture(logo));
         title(title,(Cobit.correction(book)?"Correction Copy":"")+(Cobit.locked(book)?"":(Cobit.correction(book)?", ":"")+Cobit.status(book.status)[1]));
-        panel(new String[][]{{"Name of work",book.work},{"Client",Client.block(book,client)},{"As per",book.from},{"Corrects",book.of},{"Less billed in",String.join(", ",book.earlier)}},new String[][]{{word+" no.",book.number},{word+" date",day(book.date)},{"Financial year",Cobit.year(book.date)},{"Rates as per",book.rates}});
+        panel(new String[][]{{"Name of work",book.work},{"Client",Client.block(book,client)},{"As per",book.from},{"Corrects",book.of},{"Agreement",book.agreement},{"Less billed in",String.join(", ",book.earlier)}},new String[][]{{word+" no.",book.number},{word+" date",day(book.date)},{"Financial year",Cobit.year(book.date)},{"Rates as per",others(book) || book.deal.isEmpty()?book.rates:""}});
+        if(!book.deal.isEmpty()) claims(book);
+        if(book.deal.isEmpty() || others(book)) {
         section(estimate?"Abstract of Estimated Cost":"Abstract of Cost","");
         heading=()->row(new String[]{"Sl.","Description of work","Quantity","Unit","Rate (₹)","Amount (₹)"},BILL,true,HEAD);
         heading.run();
         for(int i=0;i<book.entries.size();i++) {
-            Cobit.Entry entry=book.entries.get(i); Cobit.Sum sum=Cobit.sum(entry); Cobit.Unit unit=Cobit.unit(entry.item);
+            Cobit.Entry entry=book.entries.get(i); if(entry.staged()) continue; Cobit.Sum sum=Cobit.sum(entry); Cobit.Unit unit=Cobit.unit(entry.item);
             String less=Cobit.lessBefore(entry); row(new String[]{String.valueOf(i+1),entry.item.name+(less.isEmpty()?"":"\n"+less),sum.wrong>0?"check":Cobit.figure(sum.quantity,unit),unit.name,
                 entry.item.rate==null?"not set":Cobit.money(entry.item.rate),sum.amount==null?Cobit.open(book):Cobit.money(sum.amount)},BILL,false,0);
         }
         heading=()->{};
+        }
         Cobit.Total total=Cobit.total(book);
         room(total.less.signum()==0?46:90); y+=8;
         if(total.less.signum()!=0) {
@@ -133,7 +136,7 @@ final class BillPdf {
             if(Cobit.rounded(book)) text("Lengths are billed rounded up to the step stated with each item. Where that changes one, the size measured is given under it.",9,false,GREY);
             if(Cobit.sealed(book)>0) text("Measurements marked “On site” were GPS tagged where they were taken, and their figures are unchanged since.",9,false,GREY);
             if(Cobit.correction(book)) text("This is a correction copy of "+book.of+". What was changed, added or taken out is highlighted, with the original under it.",9,false,GREY);
-            if(!book.earlier.isEmpty()) text("All work to date is measured here. What earlier bills have billed is subtracted in the abstract.",9,false,GREY); y+=4;
+            if(!book.earlier.isEmpty() && book.deal.isEmpty()) text("All work to date is measured here. What earlier bills have billed is subtracted in the abstract.",9,false,GREY); boolean kept=false; for(Cobit.Entry entry:book.entries) kept|=entry.estimate && !entry.rows.isEmpty(); if(kept) text("Items paid in stages are measured here for the final bill. This bill goes by the quantities of the agreement.",9,false,GREY); y+=4;
             Runnable head=()->row(new String[]{"Sl.","Description","Nos","Length","Breadth","Height/Depth","Quantity","Unit"},MEASURES,true,HEAD);
             head.run();
             for(int i=0;i<book.entries.size();i++) {
@@ -162,6 +165,38 @@ final class BillPdf {
         }
         if(!estimate) code(code,book);
         document.finishPage(page);
+    }
+
+    /** Whether a bill by a payment schedule has other items too. */
+    private static boolean others(Cobit.Book book) { for(Cobit.Entry entry:book.entries) if(!entry.staged()) return true; return false; }
+    private static final float[] CLAIMS={.5f,6.6f,1,2.3f};
+    /** What a bill by a payment schedule bills: each item with its value, and under it the stages completed. */
+    private void claims(Cobit.Book book) {
+        section("Abstract of Stage Payments","in ₹, excluding taxes"); boolean any=false,agreed=false;
+        heading=()->row(new String[]{"Sl.","Item and stage completed","Part","Amount (₹)"},CLAIMS,true,HEAD); heading.run();
+        for(int i=0;i<book.entries.size();i++) {
+            Cobit.Entry entry=book.entries.get(i); if(!entry.staged() || !Cobit.shown(entry)) continue; Cobit.Sum sum=Cobit.sum(entry); Cobit.Unit unit=Cobit.unit(entry.item); any=true; agreed|=entry.estimate || !sum.taken && entry.last==null; if(y+70>HEIGHT-foot) { breakPage(); heading.run(); }
+            row(new String[]{String.valueOf(i+1),entry.item.name+"\n"+(sum.value==null?"The quantity or the rate is missing":Cobit.figure(sum.quantity,unit)+" "+unit.name+" at ₹ "+Cobit.money(entry.item.rate)+" = ₹ "+Cobit.money(sum.value)),"",sum.amount==null?Cobit.open(book):Cobit.money(sum.amount)},CLAIMS,true,PANEL);
+            for(Cobit.Claim one:Cobit.claims(entry)) row(new String[]{"",(one.stage==null?Cobit.SETTLED:one.stage.name)+(one.change.equals(Mark.ADDED)?"\nAdded":one.change.equals(Mark.GONE)?"\nTaken out":""),one.stage==null?"":one.stage.part(),one.change.equals(Mark.GONE)?"0.00":one.amount==null?"":Cobit.money(one.amount)},CLAIMS,false,one.change.isEmpty()?0:MARKED);
+            String less=Cobit.lessBefore(entry); if(!less.isEmpty()) row(new String[]{"",less,"",""},CLAIMS,false,0);
+        }
+        heading=()->{}; if(!any) row(new String[]{"","No stage is billed yet","",""},CLAIMS,false,0);
+        if(agreed) { y+=4; text(book.kind.equals("running")?"The quantities are those of the agreement. The final bill goes by what is measured at site, and settles any difference.":"Where an item is not measured yet, its quantity is that of the agreement.",9,false,GREY); } y+=10;
+    }
+    /** The payment schedule of a contract: the stages, and what is due at each for every item, up to five side by side. */
+    private void stages(Contract contract) {
+        if(!contract.staged()) return; List<Contract.Line> lines=new ArrayList<>(); for(Contract.Line line:contract.lines) if(contract.worth(line)!=null) lines.add(line);
+        y+=12; section("Payment Schedule","in ₹, excluding taxes"); String whole=Stage.all(contract.stages).stripTrailingZeros().toPlainString()+"%";
+        for(int from=0;from==0 || from<lines.size();from+=5) {
+            int many=Math.min(5,lines.size()-from); float[] widths=new float[2+many]; widths[0]=2.3f+(5-many)*1.85f; widths[1]=.95f; java.util.Arrays.fill(widths,2,widths.length,1.85f);
+            String[] head=new String[2+many],foot=new String[2+many]; head[0]="Stage"; head[1]="Part"; foot[0]="Value"; foot[1]=whole; List<List<BigDecimal>> due=new ArrayList<>();
+            for(int i=0;i<many;i++) { Contract.Line line=lines.get(from+i); BigDecimal worth=contract.worth(line); head[i+2]=line.item.name; foot[i+2]=Cobit.money(worth); due.add(Stage.split(worth,contract.stages)); }
+            heading=()->row(head,widths,true,HEAD,0); heading.run();
+            for(int s=0;s<contract.stages.size();s++) { String[] cells=new String[2+many]; cells[0]=contract.stages.get(s).name; cells[1]=contract.stages.get(s).part(); for(int i=0;i<many;i++) cells[i+2]=Cobit.money(due.get(i).get(s)); row(cells,widths,false,0,0); }
+            row(foot,widths,true,PANEL,0); heading=()->{}; y+=8;
+        }
+        text("Each stage is a part of the value of the item"+(contract.discount==null?"":", less the discount")+". Running bills go by the quantities stated here, and the final bill by those measured at site. "+TAXES,9.5f,false,INK);
+        if(!Stage.off(contract.stages).isEmpty()) text(Stage.off(contract.stages),9.5f,true,Tokens.RED_60);
     }
 
     /** At the end of a bill: its QR code, and beside it what it says. */
@@ -254,6 +289,7 @@ final class BillPdf {
         if(total!=null) { room(20); sum("Contract value for these quantities, excluding taxes","₹ "+Cobit.money(total.amount)); }
         if(contract.discount!=null) text("A discount of "+Cobit.percent(contract.discount)+"% applies to the value of the work done.",9.5f,false,INK);
         text("Note: "+TAXES,9.5f,false,INK);
+        stages(contract);
         if(!contract.materials.isEmpty()) {
             y+=12; section("Schedule of Materials","");
             heading=()->row(new String[]{"Sl.","Material","Grade or specification","Supplied by"},MATERIALS,true,HEAD,3);

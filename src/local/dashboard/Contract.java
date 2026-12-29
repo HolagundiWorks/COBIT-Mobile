@@ -8,11 +8,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A contract between the contractor and a client. It is edited in four levels, each apart from the others: the client
- * and the work, the rates, the materials, and the terms. Versions of one contract share a family.
+ * A contract between the contractor and a client. It is edited in levels, each apart from the others: the client
+ * and the work, the rates, the materials, the terms, and for a unit rate contract the payment schedule. Versions of one contract share a family.
  */
 final class Contract {
-    static final String[] LEVELS={"Client","Rates","Materials","Terms"};
+    static final String[] LEVELS={"Client","Rates","Materials","Terms","Payment"};
     /** The stored name, and the title printed on it. */
     static final String[][] TYPES={{"civil","Civil Works Contract"},{"labour","Labour Contract"},{"item","Item Rate Contract"},{"material","With Material Contract"},{"unit","Unit Rate Contract"}};
     static String[] type(String name) { for(String[] type:TYPES) if(type[0].equals(name)) return type; return TYPES[0]; }
@@ -42,6 +42,7 @@ final class Contract {
     String type="civil",status="draft",date="",clientId="",from="",/** The project it is filed under; empty for none, null until it is looked up. */ project="";
     final Map<String,String> fields=new LinkedHashMap<>();
     final List<Line> lines=new ArrayList<>(); final List<Material> materials=new ArrayList<>(); final List<Clause> clauses=new ArrayList<>();
+    /** The payment schedule of a unit rate contract; empty where the work is paid as it is measured. */ final List<Stage> stages=new ArrayList<>();
 
     Contract(String id,String family,int version,long created) { this.id=id; this.family=family; this.version=version; this.created=created; for(String[] field:FIELDS) fields.put(field[0],""); }
     /** An agreement of COBIT on the PC, which is changed only there. */
@@ -50,6 +51,15 @@ final class Contract {
     String label() { return ("Agreement "+get("number")).trim()+" v"+version; }
     String title() { return get("work").isEmpty()?label():get("work"); }
     boolean locked() { return status.equals("final"); }
+    /** Whether it can have a payment schedule, and whether its bills follow one. */
+    boolean schedules() { return type.equals("unit"); }
+    boolean staged() { return schedules() && !stages.isEmpty(); }
+    /** How many of the levels it has. */
+    int levels() { return schedules()?LEVELS.length:LEVELS.length-1; }
+    /** The value of a line less the discount, which the stages are parts of; null without a quantity and a rate. */
+    BigDecimal worth(Line line) { if(line.amount()==null) return null; Cobit.Total total=new Cobit.Total(); total.gross=line.amount(); return Cobit.less(total,discount).amount; }
+    /** The latest finalised of these versions of one contract, or the latest there is; null if there are none. */
+    static Contract standing(List<Contract> versions) { Contract now=null; for(Contract one:versions) if(now==null || (one.locked()!=now.locked()?one.locked():one.version>now.version)) now=one; return now; }
     Line line(String key) { for(Line line:lines) if(line.item.key.equals(key)) return line; return null; }
 
     /** What the quantities come to, less the discount; null when no line has a quantity and a rate. */
@@ -79,6 +89,7 @@ final class Contract {
         lines.clear(); for(Line line:from.lines) lines.add(new Line(line.item.copy(),line.quantity));
         materials.clear(); for(Material one:from.materials) materials.add(new Material(one.id,one.name,one.grade,one.byClient));
         clauses.clear(); for(Clause one:from.clauses) clauses.add(new Clause(one.id,one.title,one.text));
+        stages.clear(); stages.addAll(Stage.copy(from.stages));
     }
 
     /** The levels in which this version differs from the one before it. */
@@ -94,6 +105,7 @@ final class Contract {
         if(level==1) for(Line line:lines) text.append(line.item.name).append(end).append(line.item.unit).append(end).append(line.item.shape.plain()?"":line.item.shape.toString()).append(line.item.rate==null?"":Cobit.money(line.item.rate)).append(end).append(line.quantity==null?"":line.quantity.stripTrailingZeros().toPlainString()).append(end);
         if(level==2) for(Material one:materials) text.append(one.name).append(end).append(one.grade).append(end).append(one.byClient).append(end);
         if(level==3) for(Clause one:clauses) text.append(one.title).append(end).append(one.text).append(end);
+        if(level==4) for(Stage one:stages) text.append(one.name).append(end).append(one.part()).append(end);
         return text.toString();
     }
 
@@ -149,6 +161,15 @@ final class Contract {
             {"Termination","Either party may end this contract by 15 days' written notice if the other breaks it and does not put it right in that time. The work done until then is measured and paid for."},
             {"Events beyond control","Neither party is at fault for delay caused by flood, earthquake, fire, epidemic, strike, war or an order of the government. The time is extended by as long as the event lasts."},
             {"Disputes","The parties first try to settle a dispute by discussion. If that fails within 30 days, it goes to a sole arbitrator agreed by both, under the Arbitration and Conciliation Act, 1996. The courts at the place of the site have jurisdiction."}};
+        // Paid in stages, so the advance and the retention are not taken a second time.
+        if(schedules()) for(String[] one:terms) switch(one[0]) {
+            case "Payment": one[1]="Each item in the schedule of rates, such as a floor, is paid in the stages of the payment schedule, each a part of the value of that item. A stage is due when it is complete for that item and the Client has verified it. Running bills go by the quantity stated in the schedule. The final bill goes by the quantity measured jointly at site, and settles any difference on the stages billed before it. The Contractor submits a running account bill for the stages completed, and the Client pays it within 7 working days of verifying it."; break;
+            case "Mobilisation advance": one[1]="The advance is the first stage of the payment schedule. It is a part of the value of each item, so it is adjusted in the later stages and nothing more is recovered from the bills."; break;
+            case "Retention money": one[1]="The retention is the last stage of the payment schedule. It is billed at the end of the defects liability period, less the cost of any defect not made good. Nothing more is kept back from the bills."; break;
+            case "Taxes": one[1]="The rates and the amounts in the payment schedule exclude GST and other applicable taxes, which are charged extra as the law requires. The Client deducts income tax at source where the law requires it, and gives the certificate."; break;
+            default:
+        }
+        stages.clear(); if(schedules()) stages.addAll(Stage.usual(ids));
         clauses.clear(); for(String[] one:terms) clauses.add(new Clause(ids.get(),one[0],one[1]));
     }
 }
