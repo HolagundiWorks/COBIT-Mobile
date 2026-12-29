@@ -627,6 +627,8 @@ function bill(){
     body.append(el('tr',{class:'entry'},el('td',{},n+1),el('td',{colspan:5},entry.name,entry.sizes?el('small',{},entry.sizes+', fixed'):null,entry.round?el('small',{},'Rounded up to '+entry.round+'\u2033'):null,entry.rate?el('small',{},'₹ '+entry.rate+' per '+entry.unit):el('small',{class:'bad'},'No rate set'),entry.less&&!entry.plan.length?el('small',{class:entry.under?'bad':''},entry.less):null),
       el('td',{class:entry.site?'n':'n bad'},entry.site?entry.site+' '+entry.unit:'Check'),el('td',{class:entry.amount?'n':'n bad'},entry.amount?'₹ '+entry.amount:estimate?'Not priced':'Not billed'),
       el('td',{class:'x'},entry.plan.length?null:remove('Remove '+entry.name,entry.key,()=>{const go=()=>run({act:'deleteEntry',id,key:entry.key});entry.rows.length?sure('Remove '+entry.name+'?','Its measurements go too.','Remove',go):go()}))));
+    for(const row of entry.past)body.append(el('tr',{},el('td',{}),row.cells.map((one,i)=>el('td',{class:i?'n':''},one)),el('td',{class:'n'},row.quantity),el('td',{}),el('td',{class:'x'})));
+    if(entry.past.length)body.append(el('tr',{class:'why'},el('td',{}),el('td',{colspan:8},el('span',{},'Measured in '+entry.in+(locked?'':'. To measure it anew, add all of it here')))));
     for(const row of [...entry.rows,...locked?[]:[{id:token(id+entry.key),cells:['','','','',''],quantity:'',problem:'',asked:entry.names.map(Boolean),change:'',fresh:true}]]){
       const fields=[];
       const save=input=>{const cells=fields.map(one=>one.value);store(Object.assign(fields.slice(),{changed:input.dataset.key}),()=>({act:'row',id,key:entry.key,cells,imperial:book.imperial,row:row.fresh?ids[row.id]||'':row.id}),made=>{if(row.fresh)ids[row.id]=made.row})};

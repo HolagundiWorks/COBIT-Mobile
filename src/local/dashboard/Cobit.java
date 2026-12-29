@@ -74,6 +74,7 @@ final class Cobit {
         final List<Stage> plan=new ArrayList<>(); final java.util.Set<String> due=new java.util.LinkedHashSet<>(); java.util.Set<String> was; BigDecimal agreed;
         /** What earlier bills of the agreement have billed: the stages with their percentages, the amount, and the quantity last measured. */
         final java.util.Map<String,BigDecimal> done=new LinkedHashMap<>(); BigDecimal paid=BigDecimal.ZERO,last;
+        /** The measurements `last` is the total of, with their item as that bill had it, and which bill that is. Null in bills finalised before these were kept. */ Entry from; String in="";
         /** It goes by the quantity of the agreement, whatever is measured, as running bills do until the final one. */ boolean estimate;
         /** The stages that any other bill has, and which one. */ final java.util.Map<String,String> taken=new LinkedHashMap<>();
         Entry(Item item) { this.item=item; }
@@ -164,15 +165,24 @@ final class Cobit {
     static boolean correction(Book book) { return !book.of.isEmpty(); }
     static int changed(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.change.isEmpty()) count++; for(Entry entry:book.entries) for(Claim one:claims(entry)) if(!one.change.isEmpty()) count++; return count; }
     /** The latest measurement that was taken on site, which is where the bill is tagged; null if none was. */
-    static Seal latest(Book book) { Seal latest=null; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) latest=BillCode.later(latest,row.mark.seal); return latest; }
-    static int measured(Book book) { int count=0; for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) count++; return count; }
+    static Seal latest(Book book) { Seal latest=null; for(Row row:sheet(book)) latest=BillCode.later(latest,row.mark.seal); return latest; }
+    static int measured(Book book) { return sheet(book).size(); }
+    /** The measurements that count on the sheet of a bill: its own, and those of earlier bills that it goes by. */
+    static List<Row> sheet(Book book) { List<Row> all=new ArrayList<>(); for(Entry entry:book.entries) { for(Row row:entry.rows) if(!row.mark.gone()) all.add(row); Entry past=shown(entry)?carried(entry):null; if(past!=null) all.addAll(past.rows); } return all; }
+    /** The measurements of an earlier bill that this one bills the item by; null if it has its own, or goes by the agreement. */
+    static Entry carried(Entry entry) { return entry.staged() && !entry.estimate && entry.from!=null && entry.last!=null && !sum(entry).taken?entry.from:null; }
+    private static void carry(Entry here,Entry billed,Book bill) {
+        Entry from=new Entry(billed.item.copy()); from.item.exact=billed.item.exact; from.item.metric=billed.item.metric; BillCode by=bill.taken.isEmpty()?null:BillCode.read(bill.taken); String arto=by!=null && by.get("Sheet").equals(digest(bill))?BillCode.device("ARTO",by.get("Taken"),by.phone):"";
+        for(Row row:billed.rows) if(!row.mark.gone()) { Row same=new Row(row.id,row.cells.clone()); same.mark=row.mark.plain(); if(same.mark.phone().isEmpty()) same.mark.by=arto; from.rows.add(same); }
+        here.from=from; here.in=dated(bill);
+    }
     /** What its QR code says, after the name of the app. */
     static String codeTitle(Book book) { return label(book)+(locked(book)?"":", "+status(book.status)[1]); }
     /** `phone` and `model` are of the phone this runs on. */
     static String[] codeLines(Book book,String phone,String model) { return new String[]{"Date: "+book.date,"Amount: "+codeAmount(book),BillCode.gps(latest(book)),"Measured: "+measuredOn(book,phone,model),BillCode.saved(book.saved)}; }
     /** The phones it was measured on. ARTO signs what it sends, which vouches for all of it until a figure is changed here. */
     static String measuredOn(Book book,String phone,String model) {
-        List<Mark> marks=new ArrayList<>(); for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) marks.add(row.mark);
+        List<Mark> marks=new ArrayList<>(); for(Row row:sheet(book)) marks.add(row.mark);
         BillCode by=book.taken.isEmpty()?null:BillCode.read(book.taken); return BillCode.measured(by==null?"":BillCode.device("ARTO",by.get("Taken"),by.phone)+(by.get("Sheet").equals(digest(book))?"":", edited since"),"COBIT",phone,model,marks);
     }
     private static String digest(Book book) { List<String> all=new ArrayList<>(); for(Entry entry:book.entries) for(Row row:entry.rows) if(!row.mark.gone()) all.add(SiteFile.line(entry.item.key,row.id,row.cells)); return SiteFile.digest(all); }
@@ -365,7 +375,7 @@ final class Cobit {
      * earlier date, or made earlier on the same day. The latest finalised correction copy of one stands in its place.
      */
     static void subtract(Book book,List<Book> all) {
-        book.earlier.clear(); book.waiting.clear(); book.ended=false; for(Entry entry:book.entries) { entry.before=null; entry.clash=false; entry.done.clear(); entry.paid=BigDecimal.ZERO; entry.last=null; entry.taken.clear(); entry.estimate=entry.staged() && entry.agreed!=null && book.kind.equals("running"); }
+        book.earlier.clear(); book.waiting.clear(); book.ended=false; for(Entry entry:book.entries) { entry.before=null; entry.clash=false; entry.done.clear(); entry.paid=BigDecimal.ZERO; entry.last=null; entry.from=null; entry.in=""; entry.taken.clear(); entry.estimate=entry.staged() && entry.agreed!=null && book.kind.equals("running"); }
         // A correction copy stands where its original does.
         Book place=book; if(correction(book)) for(Book other:all) if(!correction(other) && corrects(book,other)) place=other;
         if(!book.deal.isEmpty()) for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && !correction(other) && !estimate(other) && sameWork(other,book)) {
@@ -386,7 +396,9 @@ final class Cobit {
                 if(billed.staged()) {
                     if(here==null || !here.staged()) continue;
                     for(String id:billed.due) { Stage stage=Stage.of(billed.plan,id); if(stage!=null) here.done.put(id,stage.percent); }
-                    here.paid=here.paid.add(sum.amount); if(sum.taken || billed.last!=null) here.last=sum.measured; continue;
+                    here.paid=here.paid.add(sum.amount); if(sum.taken || billed.last!=null) here.last=sum.measured; if(sum.taken) carry(here,billed,counts);
+                    // Never beside a quantity they do not add up to.
+                    if(here.from!=null && sum(here.from).measured.compareTo(here.last)!=0) { here.from=null; here.in=""; } continue;
                 }
                 if(sum.quantity.signum()==0) continue; if(here!=null && here.staged()) here=null;
                 // The same item from another list has another key.

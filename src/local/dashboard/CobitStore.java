@@ -126,22 +126,27 @@ final class CobitStore {
             for(int i=0;i<entries.length();i++) {
                 JSONObject one=entries.getJSONObject(i);
                 Cobit.Entry entry=new Cobit.Entry(item(one.getJSONObject("item"))); String before=one.optString("before"); if(!before.isEmpty()) entry.before=new BigDecimal(before); entry.clash=one.optBoolean("clash"); if(one.has("plan")) staged(entry,one);
-                JSONArray rows=one.getJSONArray("rows");
-                for(int r=0;r<rows.length();r++) {
-                    JSONObject row=rows.getJSONObject(r); JSONArray cells=row.getJSONArray("cells");
-                    String[] values=new String[5];
-                    for(int c=0;c<5;c++) values[c]=cells.getString(c);
-                    // Throws if a figure is not one.
-                    Measurement.count(values[1]); for(int c=2;c<5;c++) if(!values[c].isEmpty()) new BigDecimal(values[c]);
-                    Cobit.Row taken=new Cobit.Row(row.getString("id"),values); taken.mark=Mark.read(row,entry.item.key,values,new int[1]); entry.rows.add(taken);
-                }
-                book.entries.add(entry);
+                rows(entry,one.getJSONArray("rows")); book.entries.add(entry);
             }
             return book;
         } catch(JSONException | IllegalArgumentException | ArithmeticException error) { Log.w("Cobit","Could not read a bill",error); return null; }
     }
 
+    private static void rows(Cobit.Entry entry,JSONArray rows) throws JSONException {
+        for(int r=0;r<rows.length();r++) {
+            JSONObject row=rows.getJSONObject(r); JSONArray cells=row.getJSONArray("cells");
+            String[] values=new String[5];
+            for(int c=0;c<5;c++) values[c]=cells.getString(c);
+            // Throws if a figure is not one.
+            Measurement.count(values[1]); for(int c=2;c<5;c++) if(!values[c].isEmpty()) new BigDecimal(values[c]);
+            Cobit.Row taken=new Cobit.Row(row.getString("id"),values); taken.mark=Mark.read(row,entry.item.key,values,new int[1]); entry.rows.add(taken);
+        }
+    }
+    private static JSONArray rows(Cobit.Entry entry) throws JSONException {
+        JSONArray rows=new JSONArray(); for(Cobit.Row row:entry.rows) { JSONObject one=new JSONObject().put("id",row.id).put("cells",new JSONArray(java.util.Arrays.asList(row.cells))); row.mark.write(one); rows.put(one); } return rows;
+    }
     private static void staged(Cobit.Entry entry,JSONObject from) throws JSONException {
+        JSONObject past=from.optJSONObject("from"); if(past!=null) { entry.from=new Cobit.Entry(item(past.getJSONObject("item"))); entry.from.item.exact=past.optBoolean("exact"); entry.from.item.metric=past.optBoolean("metric"); rows(entry.from,past.getJSONArray("rows")); entry.in=past.getString("in"); }
         entry.plan.addAll(stages(from.getJSONArray("plan"))); entry.due.addAll(words(from.getJSONArray("due"))); if(from.has("was")) entry.was=new java.util.LinkedHashSet<>(words(from.getJSONArray("was")));
         entry.agreed=Contract.quantity(from.optString("agreed")); String last=from.optString("last"),paid=from.optString("paid"); entry.last=last.isEmpty()?null:new BigDecimal(last); entry.paid=paid.isEmpty()?BigDecimal.ZERO:new BigDecimal(paid);
         entry.estimate=from.optBoolean("estimate") && entry.agreed!=null; for(Stage one:stages(from.getJSONArray("done"))) entry.done.put(one.id,one.percent);
@@ -149,6 +154,7 @@ final class CobitStore {
     private static JSONObject staged(JSONObject into,Cobit.Entry entry) throws JSONException {
         List<Stage> done=new ArrayList<>(); for(java.util.Map.Entry<String,BigDecimal> one:entry.done.entrySet()) done.add(new Stage(one.getKey(),"",one.getValue()));
         into.put("plan",stages(entry.plan)).put("due",new JSONArray(entry.due)).put("agreed",entry.agreed==null?"":entry.agreed.toPlainString()).put("last",entry.last==null?"":entry.last.toPlainString()).put("paid",entry.paid.toPlainString()).put("estimate",entry.estimate).put("done",stages(done));
+        if(entry.from!=null) into.put("from",new JSONObject().put("in",entry.in).put("item",json(entry.from.item)).put("exact",entry.from.item.exact).put("metric",entry.from.item.metric).put("rows",rows(entry.from)));
         return entry.was==null?into:into.put("was",new JSONArray(entry.was));
     }
     private static List<String> words(JSONArray from) throws JSONException { List<String> all=new ArrayList<>(); for(int i=0;i<from.length();i++) all.add(from.getString(i)); return all; }
@@ -702,9 +708,7 @@ final class CobitStore {
         try {
             JSONArray entries=new JSONArray();
             for(Cobit.Entry entry:book.entries) {
-                JSONArray rows=new JSONArray();
-                for(Cobit.Row row:entry.rows) { JSONObject one=new JSONObject().put("id",row.id).put("cells",new JSONArray(java.util.Arrays.asList(row.cells))); row.mark.write(one); rows.put(one); }
-                JSONObject kept=new JSONObject().put("item",json(entry.item)).put("before",entry.before==null?"":entry.before.toPlainString()).put("clash",entry.clash).put("rows",rows); entries.put(entry.staged()?staged(kept,entry):kept);
+                JSONObject kept=new JSONObject().put("item",json(entry.item)).put("before",entry.before==null?"":entry.before.toPlainString()).put("clash",entry.clash).put("rows",rows(entry)); entries.put(entry.staged()?staged(kept,entry):kept);
             }
             put(BOOK+book.id,new JSONObject().put("created",book.created).put("saved",book.saved).put("work",book.work).put("client",book.client).put("number",book.number)
                 .put("contractor",book.contractor).put("date",book.date).put("imperial",book.imperial).put("rates",book.rates).put("list",book.list).put("kind",book.kind).put("status",book.status).put("from",book.from).put("clientId",book.clientId).put("project",book.project).put("billed",book.billed).put("sheet",book.sheet).put("taken",book.taken).put("office",book.office).put("of",book.of).put("places",book.exact?3:2).put("discount",Cobit.percent(book)).put("net",book.net).put("earlier",new JSONArray(book.earlier)).put("deal",book.deal).put("agreement",book.agreement).put("entries",entries));

@@ -128,37 +128,40 @@ final class BillPdf {
         text("Note: This "+(estimate?"estimate":"bill")+" is prepared at the "+(estimate?"rates listed. ":"agreed rates. ")+TAXES+(estimate?" This is not a bill.":" This is not a tax invoice."),9.5f,false,INK);
         sign(name,person);
 
-        boolean measured=false;
-        for(Cobit.Entry entry:book.entries) measured|=!entry.rows.isEmpty();
+        boolean measured=false,rounded=Cobit.rounded(book); int sealed=0; for(Cobit.Row row:Cobit.sheet(book)) if(row.mark.seal!=null) sealed++;
+        for(Cobit.Entry entry:book.entries) { Cobit.Entry past=Cobit.shown(entry)?Cobit.carried(entry):null; measured|=!entry.rows.isEmpty() || past!=null; rounded|=past!=null && Cobit.unit(past.item).round!=null; }
         if(measured) {
             breakPage();
             section(estimate?"Details of Measurement":"Measurement Sheet","Lengths in "+(book.imperial?"feet and inches":"metres, thicknesses in mm"));
-            if(Cobit.rounded(book)) text("Lengths are billed rounded up to the step stated with each item. Where that changes one, the size measured is given under it.",9,false,GREY);
-            if(Cobit.sealed(book)>0) text("Measurements marked “On site” were GPS tagged where they were taken, and their figures are unchanged since.",9,false,GREY);
+            if(rounded) text("Lengths are billed rounded up to the step stated with each item. Where that changes one, the size measured is given under it.",9,false,GREY);
+            if(sealed>0) text("Measurements marked “On site” were GPS tagged where they were taken, and their figures are unchanged since.",9,false,GREY);
             if(Cobit.correction(book)) text("This is a correction copy of "+book.of+". What was changed, added or taken out is highlighted, with the original under it.",9,false,GREY);
             if(!book.earlier.isEmpty() && book.deal.isEmpty()) text("All work to date is measured here. What earlier bills have billed is subtracted in the abstract.",9,false,GREY); boolean kept=false; for(Cobit.Entry entry:book.entries) kept|=entry.estimate && !entry.rows.isEmpty(); if(kept) text("Items paid in stages are measured here for the final bill. This bill goes by the quantities of the agreement.",9,false,GREY); y+=4;
             Runnable head=()->row(new String[]{"Sl.","Description","Nos","Length","Breadth","Height/Depth","Quantity","Unit"},MEASURES,true,HEAD);
             head.run();
             for(int i=0;i<book.entries.size();i++) {
                 Cobit.Entry entry=book.entries.get(i);
-                if(entry.rows.isEmpty()) continue;
-                Cobit.Unit unit=Cobit.unit(entry.item); Cobit.Sum sum=Cobit.sum(entry);
+                // What an earlier bill measured is shown again where this one goes by it.
+                Cobit.Entry past=Cobit.shown(entry)?Cobit.carried(entry):null; if(entry.rows.isEmpty() && past==null) continue;
+                List<Cobit.Row> lines=new ArrayList<>(entry.rows); if(past!=null) lines.addAll(past.rows);
+                Cobit.Unit unit=Cobit.unit(past==null?entry.item:past.item); Cobit.Sum sum=Cobit.sum(entry);
                 if(y+70>HEIGHT-foot) { breakPage(); head.run(); }
                 String place=String.valueOf(i+1);
                 heading=head;
-                row(new String[]{place,entry.item.name+(unit.round==null?"":", rounded up to the next "+entry.item.round+"″"),sum.wrong>0?"check":Cobit.figure(sum.measured,unit),unit.name},ITEM,true,PANEL);
+                row(new String[]{place,entry.item.name+(unit.round==null?"":", rounded up to the next "+(past==null?entry.item:past.item).round+"″")+(past==null?"":"\nMeasured in "+entry.in),sum.wrong>0?"check":Cobit.figure(sum.measured,unit),unit.name},ITEM,true,PANEL);
                 heading=()->{ head.run(); row(new String[]{place,entry.item.name+" (continued)","",""},ITEM,true,PANEL); };
-                for(Cobit.Row row:entry.rows) {
+                for(Cobit.Row row:lines) {
+                    Cobit.Item item=past!=null && past.rows.contains(row)?past.item:entry.item;
                     String quantity;
                     try { BigDecimal value=Cobit.quantity(row.cells,unit); quantity=value==null?"":Cobit.figure(value,unit); }
                     catch(IllegalArgumentException | ArithmeticException error) { quantity="check"; }
                     Mark mark=row.mark; List<String> says=new ArrayList<>(); if(!row.cells[0].isEmpty()) says.add(row.cells[0]);
                     if(mark.gone()) says.add("Taken out"); if(mark.change.equals(Mark.ADDED)) says.add("Added");
-                    if(mark.change.equals(Mark.CHANGED)) says.add("Changed, was "+(mark.was[0].equals(row.cells[0])?"":mark.was[0]+" ")+Cobit.sizes(entry.item,mark.was,book.imperial,false));
-                    if(Cobit.grown(entry.item,row.cells) && !mark.gone()) says.add("Measured "+Cobit.sizes(entry.item,row.cells,book.imperial,false));
+                    if(mark.change.equals(Mark.CHANGED)) says.add("Changed, was "+(mark.was[0].equals(row.cells[0])?"":mark.was[0]+" ")+Cobit.sizes(item,mark.was,book.imperial,false));
+                    if(Cobit.grown(item,row.cells) && !mark.gone()) says.add("Measured "+Cobit.sizes(item,row.cells,book.imperial,false));
                     if(mark.seal!=null) says.add("On site "+mark.seal.about()); else if(mark.wasSeal!=null) says.add("Original on site "+mark.wasSeal.about());
-                    row(new String[]{"",String.join("\n",says),row.cells[1],Cobit.billed(entry.item,2,row.cells[2],book.imperial),Cobit.billed(entry.item,3,row.cells[3],book.imperial),
-                        Cobit.billed(entry.item,4,row.cells[4],book.imperial),mark.gone()?"0":quantity,""},MEASURES,false,mark.change.isEmpty()?0:MARKED);
+                    row(new String[]{"",String.join("\n",says),row.cells[1],Cobit.billed(item,2,row.cells[2],book.imperial),Cobit.billed(item,3,row.cells[3],book.imperial),
+                        Cobit.billed(item,4,row.cells[4],book.imperial),mark.gone()?"0":quantity,""},MEASURES,false,mark.change.isEmpty()?0:MARKED);
                 }
             }
             heading=()->{};
@@ -202,7 +205,7 @@ final class BillPdf {
     /** At the end of a bill: its QR code, and beside it what it says. */
     private void code(BillCode code,Cobit.Book book) {
         if(code==null) { text("This bill has no security code: the phone could not sign it.",9,true,Tokens.RED_60); return; }
-        Seal tag=Cobit.latest(book); int count=Cobit.measured(book); String[][] says={{"Security code",""},{"GPS tag",tag==null?"none":tag.about()+", "+Cobit.sealed(book)+" of "+count+(count==1?" measurement":" measurements")+" on site"},{"Measured on",code.get("Measured")},{"Last saved",code.get("Saved")},{"Bill made on",BillCode.device("COBIT",Site.model(),code.phone)}};
+        Seal tag=Cobit.latest(book); int count=Cobit.measured(book),sealed=0; for(Cobit.Row row:Cobit.sheet(book)) if(row.mark.seal!=null) sealed++; String[][] says={{"Security code",""},{"GPS tag",tag==null?"none":tag.about()+", "+sealed+" of "+count+(count==1?" measurement":" measurements")+" on site"},{"Measured on",code.get("Measured")},{"Last saved",code.get("Saved")},{"Bill made on",BillCode.device("COBIT",Site.model(),code.phone)}};
         float side=CodeMark.LARGE; room(side+16); y+=16; int left=(int)side+10; CodeMark.draw(canvas,Qr.of(code.text),MARGIN,y,side); float down=y+5;
         for(String[] one:says) { StaticLayout words=layout(one[1].isEmpty()?one[0]:one[0]+"   "+one[1],paint(one[1].isEmpty()?10.5f:9,one[1].isEmpty(),INK),INNER-left,false); at(words,MARGIN+left,down); down+=words.getHeight()+3; }
         at(layout("The same code is at the foot of every page. Scan it with any phone to compare it with this bill, or in COBIT with More, Check a bill code, to test its signature.",paint(8,false,GREY),INNER-left,false),MARGIN+left,down+2);

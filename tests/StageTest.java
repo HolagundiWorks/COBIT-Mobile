@@ -107,6 +107,27 @@ public final class StageTest {
         // Left out of the final bill, it can still be billed after it.
         Cobit.Book after=bill(deal,"3","2027-02-01",all); is(2,Cobit.phases(after).size()); tick(after,deal,"Basement",6); is("1,23,000.00",claims(after.entry("Basement")).replace("2.5% ",""));
     }
+    private static String past(Cobit.Entry entry) { Cobit.Entry from=Cobit.carried(entry); if(from==null) return "none"; is(Cobit.sum(entry).quantity,Cobit.sum(from).measured); List<String> all=new ArrayList<>(); for(Cobit.Row row:from.rows) all.add(Cobit.sizes(from.item,row.cells,true,false)); return entry.in+": "+String.join(" + ",all); }
+    /** A bill that goes by an earlier measurement has it to show. */
+    private static void sheets() {
+        Contract deal=contract(); List<Cobit.Book> all=new ArrayList<>(); Cobit.Book first=bill(deal,"1","2026-07-16",all); measure(first,"Basement","100'","41'"); first.entry("Basement").rows.add(new Cobit.Row(id(),Cobit.typed(null,true,new String[]{"Porch","2","10'","5'",""}))); tick(first,deal,"Basement",1); finish(first,all);
+        // A running bill goes by the agreement, so it shows none.
+        Cobit.Book second=bill(deal,"2","2026-08-20",all); is("none",past(second.entry("Basement"))); measure(second,"Ground floor","50'","80'"); tick(second,deal,"Ground floor",1); finish(second,all);
+        Cobit.Book end=bill(deal,"3","2026-09-20",all); Cobit.turn(end,"final"); Cobit.subtract(end,all); Cobit.finish(end); String before=total(end); is("4200.00",Cobit.sum(end.entry("Basement")).quantity);
+        String base=past(end.entry("Basement")); is(true,base.startsWith("RA Bill 1 of 16 Jul 2026: ") && base.contains(" + 2 × ")); is(true,past(end.entry("Ground floor")).startsWith("RA Bill 2 of 20 Aug 2026: ")); is("none",past(end.entry("First floor"))); 
+        is(2,end.entry("Basement").from.rows.size()); is(true,end.entry("Basement").rows.isEmpty());
+        // Measured again in a later bill, only that counts; so it does in the final bill itself.
+        Cobit.Book again=bill(deal,"4","2026-09-01",all); measure(again,"Basement","100'","42'"); finish(again,all); Cobit.subtract(end,all); is(before,total(end)); is(true,past(end.entry("Basement")).startsWith("RA Bill 4 of 1 Sep 2026: ")); is(1,end.entry("Basement").from.rows.size());
+        measure(end,"Ground floor","50'","82'"); Cobit.subtract(end,all); is("none",past(end.entry("Ground floor"))); is("4100.00",Cobit.sum(end.entry("Ground floor")).quantity);
+        // Turned back into a running bill it goes by the agreement again.
+        Cobit.turn(end,"running"); Cobit.subtract(end,all); is("none",past(end.entry("Basement"))); Cobit.turn(end,"final"); finish(end,all);
+        // The retention goes by the measured area too, whichever bill that was measured in.
+        Cobit.Book last=bill(deal,"5","2027-09-01",all); Cobit.complete(last,stage(deal,5),null); is(true,past(last.entry("Basement")).startsWith("RA Bill 4 of 1 Sep 2026: ")); is(true,past(last.entry("Ground floor")).startsWith("Final Bill 3 of 20 Sep 2026: "));
+        // What was finalised before these were kept has none, and its quantity stands.
+        last.entry("Basement").from=null; is("4200.00",Cobit.sum(last.entry("Basement")).quantity); is(null,Cobit.carried(last.entry("Basement")));
+        // A measurement taken out in a correction copy is not carried.
+        Cobit.Book copy=new Cobit.Book("c1",99); Cobit.correct(first,copy,1); all.add(copy); Cobit.unmeasure(copy,copy.entry("Basement"),copy.entry("Basement").rows.get(1).id); finish(copy,all); all.remove(again); Cobit.Book check=bill(deal,"6","2026-08-01",all); check.entry("Basement").estimate=false; is("4100.00",Cobit.sum(check.entry("Basement")).quantity); is(1,Cobit.carried(check.entry("Basement")).rows.size());
+    }
     private static void changes() {
         // A discount goes off the whole bill, and extra work stands beside the stages.
         Contract deal=contract(); deal.discount=new BigDecimal("2"); List<Cobit.Book> all=new ArrayList<>(); Cobit.Book first=bill(deal,"1","2026-07-16",all); tick(first,deal,"Basement",2); is("14,11,200.00",total(first)); is("4704000.00",deal.worth(deal.lines.get(0)));
@@ -125,5 +146,5 @@ public final class StageTest {
         Contract open=contract(); open.lines.get(0).quantity=null; List<Cobit.Book> apart=new ArrayList<>(); Cobit.Book bill=bill(open,"1","2026-07-16",apart); is(0,Cobit.total(bill).open); tick(bill,open,"Basement",4); is(1,Cobit.total(bill).open); measure(bill,"Basement","10'","10'"); is("12,000.00",total(bill)); is(null,open.worth(open.lines.get(0)));
     }
 
-    public static void main(String[] args) { schedule(); bills(); phases(); usual(); changes(); System.out.println("StageTest: "+checks+" checks passed"); }
+    public static void main(String[] args) { schedule(); bills(); phases(); usual(); sheets(); changes(); System.out.println("StageTest: "+checks+" checks passed"); }
 }
