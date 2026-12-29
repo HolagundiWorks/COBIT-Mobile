@@ -26,7 +26,7 @@ import java.util.function.Consumer;
 
 /** COBIT's screens on the phone: the projects, the lists of what is made in them and what is under More, and one project, bill, list, contract or client opened over them. */
 final class CobitView extends LinearLayout {
-    static final int PICTURE=7, BACKUP=8, DRIVE=9, MEASURED=10;
+    static final int PICTURE=7, BACKUP=8, DRIVE=9, MEASURED=10, BILLS=12;
     /** The first five are in the bar at the foot; the others are reached from the fifth. */
     private enum Tab { PROJECTS, ESTIMATES, CONTRACTS, BILLS, MORE, CLIENTS, LISTS, MATERIALS, PROFILE, SETTINGS, PC }
     final Activity activity;
@@ -212,6 +212,7 @@ final class CobitView extends LinearLayout {
         int own=store.own().size(); way(body,"ic_list","My rate lists",own==0?"Your items of work and rates":own==1?"1 list":own+" lists",()->go(Tab.LISTS));
         int sheets=store.sheets().size(); way(body,"ic_box","Materials needed",sheets==0?"What a job needs, by trade":sheets==1?"1 list":sheets+" lists",()->go(Tab.MATERIALS));
         way(body,"ic_ruler","From site","Bill the site engineer's file",this::chooseMeasured);
+        way(body,"ic_receipt","Import bills","From another app, as a CSV file",this::chooseBills);
         way(body,"ic_check","Check a bill code","Scan the QR code on any page",this::checkCode);
         way(body,"ic_work","Company profile",name.isEmpty()?"Name, logo and address":name,()->go(Tab.PROFILE));
         way(body,"ic_tune","Settings","Units and backup",()->go(Tab.SETTINGS));
@@ -448,6 +449,51 @@ final class CobitView extends LinearLayout {
             try { Cobit.Book bill=store.receive(file); go(Tab.BILLS); year=null; showBill(bill.id); Md.toast(this,Cobit.label(bill)+(here.before==null?" made from the measurements":" has the new measurements")); }
             catch(IllegalArgumentException no) { Md.toast(this,no.getMessage()); }
         }));
+    }
+
+    // Bills from another app
+
+    private void chooseBills() {
+        Popup.show(activity,"Import bills",Popup.text(activity,"Export the bills from the other app as a CSV file, then choose it here. Its first line names the columns, in any order:\n\nBill no, Date, Client, Work, Item, Unit, Quantity, Rate, Amount\n\nYou see the bills before anything is kept.",Type.TITLE,Md.ON_SURFACE),600,Popup.close("Cancel"),Popup.run("Choose file",Popup.FILLED,()->{
+            try { activity.startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),BILLS); }
+            catch(android.content.ActivityNotFoundException none) { Md.toast(this,"No app here can choose a file. Import it from the PC."); }
+        }));
+    }
+    /** Shows the bills in a file from another app, and keeps them once that is agreed to. */
+    void bills(Uri from) {
+        new Thread(()->{
+            byte[] read=null; String called="CSV file",wrong=""; CobitStore.Import here=null;
+            try {
+                try(android.database.Cursor names=activity.getContentResolver().query(from,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) { if(names!=null && names.moveToFirst() && names.getString(0)!=null) called=names.getString(0).replaceAll("\\p{Cntrl}+"," "); }
+                java.io.InputStream in=activity.getContentResolver().openInputStream(from); if(in==null) throw new java.io.IOException("No file"); read=SharedFile.bytes(in); here=store.imported(read,called);
+            } catch(SiteBill.No no) { wrong=no.getMessage(); }
+            catch(java.io.IOException | RuntimeException error) { android.util.Log.w("Cobit","Could not read the bills",error); wrong="The file could not be opened."; }
+            byte[] file=read; String name=called,no=wrong; CobitStore.Import found=here;
+            post(()->{ if(activity.isDestroyed()) return; if(found==null) Popup.show(activity,"Cannot be imported",Popup.text(activity,no,Type.TITLE,Md.ON_SURFACE),600,Popup.close("Close")); else bills(file,name,found); });
+        },"cobit-import").start();
+    }
+    private static final int SHOWN=100;
+    private void bills(byte[] file,String name,CobitStore.Import here) {
+        LinearLayout all=column(),body=column(); int count=here.books.size(); java.math.BigDecimal sum=java.math.BigDecimal.ZERO; for(Cobit.Book one:here.books) sum=sum.add(Cobit.total(one).amount);
+        TextView about=Popup.text(activity,(count==0?"No bill in this file can be imported.":(count==1?"1 bill":count+" bills")+", ₹ "+Cobit.money(sum)+" excluding taxes.")+(here.about.isEmpty()?"":"\n"+String.join("\n",here.about)),Type.BODY,Md.ON_SURFACE_VARIANT); about.setPadding(dp(4),0,dp(4),dp(8)); all.addView(about);
+        for(int i=0;i<count && i<SHOWN;i++) {
+            Cobit.Book one=here.books.get(i); Cobit.Total total=Cobit.total(one); line(body,one.work.isEmpty()?Cobit.label(one):one.work,(one.work.isEmpty()?"":Cobit.label(one)+"  ·  ")+BillPdf.day(one.date)+(one.client.isEmpty()?"":"  ·  "+one.client),"₹ "+Cobit.money(total.amount),"",()->{});
+            for(String note:here.notes.get(i)) { TextView more=label(note,Type.CAPTION,Md.ON_SURFACE_VARIANT,400); most(more,6); more.setPadding(0,0,0,dp(8)); body.addView(more); }
+        }
+        if(count>0) all.addView(surface(body),new LayoutParams(-1,-2)); if(count>SHOWN) { TextView more=label("And "+(count-SHOWN)+" more",Type.CAPTION,Md.ON_SURFACE_VARIANT,400); more.setPadding(dp(4),dp(8),dp(4),0); all.addView(more); }
+        if(!here.left.isEmpty()) {
+            all.addView(Popup.section(activity,"Left out")); LinearLayout out=column(); for(int i=0;i<here.left.size() && i<SHOWN;i++) line(out,here.left.get(i),"","","",()->{}); all.addView(surface(out),new LayoutParams(-1,-2));
+            if(here.left.size()>SHOWN) { TextView more=label("And "+(here.left.size()-SHOWN)+" more",Type.CAPTION,Md.ON_SURFACE_VARIANT,400); more.setPadding(dp(4),dp(8),dp(4),0); all.addView(more); }
+        }
+        if(count==0) { Popup.page(activity,"Import bills",plainScroll(all),Popup.close("Close")); return; }
+        Dialog[] page={null}; page[0]=Popup.page(activity,"Import bills",plainScroll(all),Popup.close("Close"),new Popup.Action("Import",Popup.FILLED,()->{ keep(file,name,count,page); return false; }));
+    }
+    private void keep(byte[] file,String name,int count,Dialog[] page) {
+        java.util.function.Consumer<Boolean> take=finalised->{
+            try { int kept=store.take(file,name,finalised); page[0].dismiss(); year=""; go(Tab.BILLS); Md.toast(this,kept+(kept==1?" bill":" bills")+" imported"); }
+            catch(RuntimeException error) { android.util.Log.w("Cobit","Could not import the bills",error); Md.toast(this,"The bills could not be kept. Nothing was changed."); }
+        };
+        Popup.show(activity,count==1?"Import 1 bill":"Import "+count+" bills",Popup.text(activity,"Finalised bills count as billed: the totals of their project include them, and the next running bill of the same work subtracts them.\n\nDrafts count for nothing until you finalise them, so they can be checked first.",Type.TITLE,Md.ON_SURFACE),600,Popup.close("Cancel"),Popup.run("As finalised",Popup.TONAL,()->take.accept(true)),Popup.run("As drafts",Popup.FILLED,()->take.accept(false)));
     }
 
     // Quotations

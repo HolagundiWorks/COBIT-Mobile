@@ -495,6 +495,33 @@ final class CobitStore {
     /** Makes the bill, or puts the measurements into the one made from an earlier copy, and returns it. */
     synchronized Cobit.Book receive(SiteFile file) { Cobit.Book bill=arrival(file).bill; write(bill); return bill; }
 
+    // Bills from another app
+
+    /** What a CSV file comes to: the bills it would make, what to know of each, and why others are left out. */
+    static final class Import { final List<Cobit.Book> books=new ArrayList<>(); final List<List<String>> notes=new ArrayList<>(); final List<String> left=new ArrayList<>(),about=new ArrayList<>(); }
+    /** Changes nothing. Throws, with a message for the user, if the file cannot be read. */
+    synchronized Import imported(byte[] bytes,String name) {
+        LocalDate today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")); BillFile file=BillFile.read(bytes,name,imperial(),today,CobitStore::id); Import all=new Import(); all.about.addAll(file.notes);
+        List<Cobit.Book> here=books(); List<Project> projects=projects(); List<Client> clients=clients(); long now=System.currentTimeMillis(); int at=0;
+        for(BillFile.Bill one:file.bills) {
+            Cobit.Book book=one.book; String called=(book.number.isEmpty()?Cobit.kind(book.kind)[2]+" without a number":Cobit.label(book))+(book.client.isEmpty()?"":", "+book.client); if(!one.wrong.isEmpty()) { all.left.add(called+": "+one.wrong); continue; }
+            boolean twice=false,like=false; for(Cobit.Book other:here) if(!book.number.isEmpty() && Cobit.estimate(other)==Cobit.estimate(book) && other.office.isEmpty() && other.number.equalsIgnoreCase(book.number)) { if(other.date.equals(book.date) && other.client.trim().equalsIgnoreCase(book.client.trim())) twice=true; else like|=Cobit.year(other.date).equals(Cobit.year(book.date)); }
+            if(twice) { all.left.add(called+": it is here already."); continue; } if(like) one.notes.add("Another "+(Cobit.estimate(book)?"estimate":"bill")+" of that year has this number too.");
+            if(book.number.isEmpty()) { int last=0; List<Cobit.Book> known=new ArrayList<>(here); known.addAll(all.books); for(Cobit.Book other:known) if(Cobit.estimate(other)==Cobit.estimate(book) && Cobit.year(other.date).equals(Cobit.year(book.date)) && other.number.matches("\\d{1,8}")) last=Math.max(last,Integer.parseInt(other.number)); book.number=String.valueOf(last+1); one.notes.add("It has no number, so it gets the next one."); }
+            // It stands among the bills by its own date, not by when it came here, so that a new bill still follows the latest one made here.
+            Cobit.Book dated=new Cobit.Book(book.id,Math.min(now,LocalDate.parse(book.date).atTime(12,0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli())+at++); dated.number=book.number; dated.date=book.date; dated.kind=book.kind; dated.work=book.work; dated.client=book.client; dated.from=book.from; dated.discount=book.discount; dated.imperial=book.imperial; dated.project=null; dated.entries.addAll(book.entries);
+            for(Client client:clients) if(Client.same(client.get("name"),book.client)) dated.clientId=client.id; int fits=0; for(Project project:projects) if(Client.same(project.get("name"),book.work)) { fits++; dated.project=project.id; } if(fits!=1) dated.project=null;
+            all.books.add(dated); all.notes.add(one.notes);
+        }
+        return all;
+    }
+    /** Keeps the bills of the file, all of them or none, as drafts or as finalised. Returns how many. */
+    synchronized int take(byte[] bytes,String name,boolean finalised) {
+        Import all=imported(bytes,name); if(all.books.isEmpty()) return 0; SharedPreferences.Editor edit=data.edit(); long now=System.currentTimeMillis();
+        for(Cobit.Book book:all.books) { if(finalised) { book.status="final"; book.billed=Client.block(book.client,book.clientId.isEmpty()?null:client(book.clientId)); } book.saved=now; edit.putString(BOOK+book.id,json(book).toString()); }
+        if(!edit.commit()) throw new IllegalStateException("The phone could not store this"); changed(); return all.books.size();
+    }
+
     // Agreements from COBIT on the PC
 
     private static final String THERE="This agreement comes from COBIT on the PC, and is changed there.";
@@ -704,14 +731,15 @@ final class CobitStore {
         keep(book);
     }
     /** Stores it without noting a save, for what is no change to the bill itself. */
-    private void keep(Cobit.Book book) {
+    private void keep(Cobit.Book book) { put(BOOK+book.id,json(book)); }
+    private static JSONObject json(Cobit.Book book) {
         try {
             JSONArray entries=new JSONArray();
             for(Cobit.Entry entry:book.entries) {
                 JSONObject kept=new JSONObject().put("item",json(entry.item)).put("before",entry.before==null?"":entry.before.toPlainString()).put("clash",entry.clash).put("rows",rows(entry)); entries.put(entry.staged()?staged(kept,entry):kept);
             }
-            put(BOOK+book.id,new JSONObject().put("created",book.created).put("saved",book.saved).put("work",book.work).put("client",book.client).put("number",book.number)
-                .put("contractor",book.contractor).put("date",book.date).put("imperial",book.imperial).put("rates",book.rates).put("list",book.list).put("kind",book.kind).put("status",book.status).put("from",book.from).put("clientId",book.clientId).put("project",book.project).put("billed",book.billed).put("sheet",book.sheet).put("taken",book.taken).put("office",book.office).put("of",book.of).put("places",book.exact?3:2).put("discount",Cobit.percent(book)).put("net",book.net).put("earlier",new JSONArray(book.earlier)).put("deal",book.deal).put("agreement",book.agreement).put("entries",entries));
+            return new JSONObject().put("created",book.created).put("saved",book.saved).put("work",book.work).put("client",book.client).put("number",book.number)
+                .put("contractor",book.contractor).put("date",book.date).put("imperial",book.imperial).put("rates",book.rates).put("list",book.list).put("kind",book.kind).put("status",book.status).put("from",book.from).put("clientId",book.clientId).put("project",book.project).put("billed",book.billed).put("sheet",book.sheet).put("taken",book.taken).put("office",book.office).put("of",book.of).put("places",book.exact?3:2).put("discount",Cobit.percent(book)).put("net",book.net).put("earlier",new JSONArray(book.earlier)).put("deal",book.deal).put("agreement",book.agreement).put("entries",entries);
         } catch(JSONException impossible) { throw new IllegalStateException(impossible); }
     }
     private void write(Cobit.ItemList list) {
@@ -729,11 +757,11 @@ final class CobitStore {
     private static JSONObject json(Cobit.Item item) throws JSONException {
         JSONObject one=new JSONObject().put("key",item.key).put("name",item.name).put("unit",item.unit).put("rate",item.rate==null?"":item.rate.toPlainString());
         if(!item.shape.plain()) one.put("form",item.shape.form).put("fixed",new JSONArray(java.util.Arrays.asList(item.shape.fixed)));
-        return item.round==0?one:one.put("round",item.round);
+        if(item.given>0) one.put("given",item.given); return item.round==0?one:one.put("round",item.round);
     }
     private static Cobit.Item item(JSONObject from) throws JSONException {
         Cobit.Item item=new Cobit.Item(from.getString("key"));
-        item.name=from.getString("name"); item.unit=from.getString("unit"); item.rate=Cobit.rate(from.getString("rate")); item.shape=SiteFile.shape(from); item.round=from.optInt("round");
+        item.name=from.getString("name"); item.unit=from.getString("unit"); item.rate=Cobit.rate(from.getString("rate")); item.shape=SiteFile.shape(from); item.round=from.optInt("round"); item.given=Math.max(0,Math.min(3,from.optInt("given")));
         return item;
     }
 }

@@ -200,6 +200,7 @@ final class CobitWeb {
                 Answer answer=new Answer(); answer.type="application/json"; answer.body=BackupPassword.wrap(context,CobitBackup.text(store)).getBytes(StandardCharsets.UTF_8);
                 answer.extra="Content-Disposition: attachment; filename=\""+CobitBackup.name()+"\"\r\n"; return answer;
             }
+            case "/bills-example.csv": { Answer answer=asset("bills-example.csv","text/csv; charset=utf-8",false); answer.extra="Content-Disposition: attachment; filename=\"bills-example.csv\"\r\n"; return answer; }
             case "/api/materials": return json(materials());
             case "/materials": { Materials.Sheet sheet=found(store.sheet(query(query,"id"))); return pdf(BillPdf.named(BillPdf.fileName(sheet),query.contains("plain=1")),query.contains("plain=1"),BillPdf.of(sheet,store)); }
             case "/quotation": { Cobit.ItemList list=found(store.list(query(query,"id"))); return pdf(BillPdf.named(BillPdf.fileName(list),query.contains("plain=1")),query.contains("plain=1"),BillPdf.of(list,store)); }
@@ -468,6 +469,13 @@ final class CobitWeb {
                 if(android.os.Build.VERSION.SDK_INT<29) throw new Refused(422,"Restoring needs Android 10");
                 try { answer.put("copy",backup.restore(context,store)); } catch(IOException bad) { Log.w("Cobit","Could not restore",bad); throw new Refused(500,"The phone could not restore it. Nothing was changed."); }
                 break;
+            }
+            case "checkBills": case "takeBills": {
+                byte[] file; try { file=java.util.Base64.getDecoder().decode(ask.getString("file")); } catch(IllegalArgumentException bad) { throw new Refused(400,"Bad request"); } String name=text(ask,"name",300);
+                if(ask.getString("act").equals("takeBills")) { answer.put("count",store.take(file,name,ask.getBoolean("finalised"))); break; }
+                CobitStore.Import here=store.imported(file,name); JSONArray all=new JSONArray(); BigDecimal sum=BigDecimal.ZERO;
+                for(int i=0;i<here.books.size();i++) { Cobit.Book one=here.books.get(i); BigDecimal amount=Cobit.total(one).amount; sum=sum.add(amount); all.put(new JSONObject().put("label",Cobit.label(one)).put("date",BillPdf.day(one.date)).put("client",one.client).put("work",one.work).put("total",Cobit.money(amount)).put("notes",new JSONArray(here.notes.get(i)))); }
+                answer.put("bills",all).put("total",Cobit.money(sum)).put("left",new JSONArray(here.left)).put("about",new JSONArray(here.about)); break;
             }
             case "checkMeasured": case "measured": {
                 SiteFile file; try { file=SiteFile.read(ask.getString("file")); } catch(IOException bad) { throw new Refused(422,bad.getMessage()); }

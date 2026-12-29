@@ -65,7 +65,7 @@ public final class DesignTest {
 
     /** The PC's page: no colour outside its theme, and it answers to the settings for motion and contrast. */
     private static void page(Path file) throws Exception {
-        String[] lines=read(file).split("\n"); boolean theme=false;
+        String[] lines=read(file).split("\r?\n"); boolean theme=false;
         for(int i=0;i<lines.length;i++) {
             if(lines[i].startsWith(":root")) theme=true;
             if(!theme && !lines[i].contains("<svg")) { checks++; Matcher found=Pattern.compile("#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\\b").matcher(lines[i]);
@@ -76,7 +76,7 @@ public final class DesignTest {
     }
 
     private static void find(Path file,String pattern,String why,String allowed) throws Exception {
-        String[] lines=read(file).split("\n"); Pattern look=Pattern.compile(pattern); checks++;
+        String[] lines=read(file).split("\r?\n"); Pattern look=Pattern.compile(pattern); checks++;
         for(int i=0;i<lines.length;i++) { Matcher found=look.matcher(lines[i]); if(found.find() && (allowed==null || !lines[i].matches(allowed))) wrong.add(file+":"+(i+1)+" "+found.group()+" is "+why); }
     }
     private static List<Path> files(Path root,String end) throws Exception { try(Stream<Path> all=Files.walk(root)) { return all.filter(one->one.toString().endsWith(end)).collect(Collectors.toList()); } }

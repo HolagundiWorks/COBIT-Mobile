@@ -51,6 +51,7 @@ public final class CobitActivity extends AppCompatActivity {
         if(request==CobitView.PICTURE) cobit.picked(data.getData());
         if(request==CobitView.BACKUP) cobit.restore(data.getData());
         if(request==CobitView.MEASURED) cobit.measured(data.getData());
+        if(request==CobitView.BILLS) cobit.bills(data.getData());
         if(request==CobitView.DRIVE) cobit.connect(data.getData());
     }
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] results) { super.onRequestPermissionsResult(request,names,results); if(request==Site.ASK) cobit.answered(); if(request==ScanPage.ASK) ScanPage.answered(); }

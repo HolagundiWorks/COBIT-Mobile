@@ -16,12 +16,12 @@ final class Cobit {
     static final class Unit {
         final String name; final int dimensions,decimals; final BigDecimal size;
         /** Weighed by length and bar dia, which counts twice. */ final boolean steel;
-        /** What each length is rounded up to for billing, in metres; null for as measured. */ final BigDecimal round; private final Shape shape;
-        private Unit(String name,int dimensions,String size,int decimals) { this.name=name; this.dimensions=dimensions; this.size=new BigDecimal(size); this.decimals=decimals; steel=false; round=null; shape=null; }
+        /** What each length is rounded up to for billing, in metres; null for as measured. */ final BigDecimal round; private final Shape shape; /** A quantity can stand without its sizes, as another app gave it. */ final boolean given;
+        private Unit(String name,int dimensions,String size,int decimals) { this.name=name; this.dimensions=dimensions; this.size=new BigDecimal(size); this.decimals=decimals; steel=false; round=null; shape=null; given=false; }
         private Unit(Unit of,Item item) {
             name=of.name; shape=item.shape; steel=shape.steel(name,item.name); dimensions=steel?2:of.dimensions; size=steel?new BigDecimal(name.equals("MT")?"0.162":"0.000162"):of.size;
             // Until 2.0 these three were billed to three decimals, and what was finalised then stays so.
-            decimals=item.exact && (name.equals("cu m") || name.equals("MT") || name.equals("brass"))?3:of.decimals;
+            given=item.given>0; decimals=given?item.given:item.exact && (name.equals("cu m") || name.equals("MT") || name.equals("brass"))?3:of.decimals;
             round=item.round>0 && !item.metric && !steel?new BigDecimal(item.round).multiply(new BigDecimal("0.0254")):null;
         }
         /** A length as it is billed. One that is fixed, or under a foot, is a thickness and stays. */
@@ -44,10 +44,10 @@ final class Cobit {
     /** A kind of work with its rate. The key stays the same in every version of a list, which is how rates find their items. */
     static final class Item {
         String key,name="",unit="Nos"; /** Null until one is set. */ BigDecimal rate; Shape shape=new Shape();
-        /** Only in a bill: what lengths are rounded up to, in inches; 0 for as measured. */ int round;
+        /** Only in a bill: what lengths are rounded up to, in inches; 0 for as measured. */ int round; /** Only in a bill from another app: the decimals of its quantities, which stand without sizes; 0 for others. */ int given;
         /** Of the bill it is in, set as that is read: finalised with three decimals, and in metres. */ boolean exact,metric;
         Item(String key) { this.key=key; }
-        Item copy() { Item item=new Item(key); item.name=name; item.unit=unit; item.rate=rate; item.shape=shape.copy(); item.round=round; return item; }
+        Item copy() { Item item=new Item(key); item.name=name; item.unit=unit; item.rate=rate; item.shape=shape.copy(); item.round=round; item.given=given; return item; }
     }
 
     /** Items with rates. Versions of one list share a family. */
@@ -241,8 +241,8 @@ final class Cobit {
             if(unit.steel && i==3) product=product.multiply(side,MATH);
         }
         if(dimensions==0 && nos==null) return null;
-        // Steel that was weighed.
-        if(dimensions==0 && unit.steel) return product.setScale(unit.decimals,RoundingMode.HALF_UP);
+        // Steel that was weighed, or a quantity from another app.
+        if(dimensions==0 && (unit.steel || unit.given)) return product.setScale(unit.decimals,RoundingMode.HALF_UP);
         if(dimensions!=unit.dimensions) throw new IllegalArgumentException(needs(unit));
         return product.divide(unit.size,MATH).setScale(unit.decimals,RoundingMode.HALF_UP);
     }
@@ -467,7 +467,7 @@ final class Cobit {
             // The agreement says what an item paid in stages costs.
             if(entry.staged()) continue;
             Item item=list.item(entry.item.key);
-            if(item==null || item.rate==null && entry.item.rate!=null) missing++; else { int round=entry.item.round; entry.item=item.copy(); entry.item.round=round; }
+            if(item==null || item.rate==null && entry.item.rate!=null) missing++; else { int round=entry.item.round,given=entry.item.given; entry.item=item.copy(); entry.item.round=round; entry.item.given=given; }
         }
         book.list=list.id; book.rates=list.title();
         return missing;

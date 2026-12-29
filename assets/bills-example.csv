@@ -1,0 +1,5 @@
+Bill no,Date,Client,Work,Type,Item,Unit,Nos,Length,Breadth,Height,Quantity,Rate,Amount,Remarks
+1,05/04/2026,Example Client,Example House,Running,Brickwork 9 inch,cu m,2,6,0.23,3,8.28,5200,43056.00,Ground floor walls
+1,05/04/2026,Example Client,Example House,Running,Internal plaster,sq ft,,,,,1250.5,32,40016.00,
+1,05/04/2026,Example Client,Example House,Running,Site clearing,LS,,,,,1,7500,7500.00,
+2,12/05/2026,Example Client,Example House,Final,Vitrified tiles,sq ft,1,"12'6""",10,,125,85,10625.00,Living room

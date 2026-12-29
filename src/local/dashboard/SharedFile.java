@@ -16,7 +16,8 @@ final class SharedFile {
     static String read(ParcelFileDescriptor file) throws IOException { return read(new ParcelFileDescriptor.AutoCloseInputStream(file)); }
 
     /** Reads to the end and closes it. */
-    static String read(InputStream from) throws IOException {
+    static String read(InputStream from) throws IOException { return new String(bytes(from),StandardCharsets.UTF_8); }
+    static byte[] bytes(InputStream from) throws IOException {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(InputStream in=from) {
             byte[] part=new byte[16384];
@@ -25,6 +26,6 @@ final class SharedFile {
                 if(bytes.size()>LARGEST) throw new IOException("The file is too large");
             }
         }
-        return new String(bytes.toByteArray(),StandardCharsets.UTF_8);
+        return bytes.toByteArray();
     }
 }
