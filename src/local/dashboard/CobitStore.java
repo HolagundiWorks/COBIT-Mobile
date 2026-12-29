@@ -146,7 +146,7 @@ final class CobitStore {
         JSONArray rows=new JSONArray(); for(Cobit.Row row:entry.rows) { JSONObject one=new JSONObject().put("id",row.id).put("cells",new JSONArray(java.util.Arrays.asList(row.cells))); row.mark.write(one); rows.put(one); } return rows;
     }
     private static void staged(Cobit.Entry entry,JSONObject from) throws JSONException {
-        JSONObject past=from.optJSONObject("from"); if(past!=null) { entry.from=new Cobit.Entry(item(past.getJSONObject("item"))); entry.from.item.exact=past.optBoolean("exact"); entry.from.item.metric=past.optBoolean("metric"); rows(entry.from,past.getJSONArray("rows")); entry.in=past.getString("in"); }
+        JSONObject past=from.optJSONObject("from"); if(past!=null) { entry.from=new Cobit.Entry(item(past.getJSONObject("item"))); entry.from.item.exact=past.optBoolean("exact"); entry.from.item.metric=past.optBoolean("metric"); rows(entry.from,past.getJSONArray("rows")); entry.in=past.getString("in"); entry.origin=past.optString("origin"); }
         entry.plan.addAll(stages(from.getJSONArray("plan"))); entry.due.addAll(words(from.getJSONArray("due"))); if(from.has("was")) entry.was=new java.util.LinkedHashSet<>(words(from.getJSONArray("was")));
         entry.agreed=Contract.quantity(from.optString("agreed")); String last=from.optString("last"),paid=from.optString("paid"); entry.last=last.isEmpty()?null:new BigDecimal(last); entry.paid=paid.isEmpty()?BigDecimal.ZERO:new BigDecimal(paid);
         entry.estimate=from.optBoolean("estimate") && entry.agreed!=null; for(Stage one:stages(from.getJSONArray("done"))) entry.done.put(one.id,one.percent);
@@ -154,7 +154,7 @@ final class CobitStore {
     private static JSONObject staged(JSONObject into,Cobit.Entry entry) throws JSONException {
         List<Stage> done=new ArrayList<>(); for(java.util.Map.Entry<String,BigDecimal> one:entry.done.entrySet()) done.add(new Stage(one.getKey(),"",one.getValue()));
         into.put("plan",stages(entry.plan)).put("due",new JSONArray(entry.due)).put("agreed",entry.agreed==null?"":entry.agreed.toPlainString()).put("last",entry.last==null?"":entry.last.toPlainString()).put("paid",entry.paid.toPlainString()).put("estimate",entry.estimate).put("done",stages(done));
-        if(entry.from!=null) into.put("from",new JSONObject().put("in",entry.in).put("item",json(entry.from.item)).put("exact",entry.from.item.exact).put("metric",entry.from.item.metric).put("rows",rows(entry.from)));
+        if(entry.from!=null) into.put("from",new JSONObject().put("in",entry.in).put("origin",entry.origin).put("item",json(entry.from.item)).put("exact",entry.from.item.exact).put("metric",entry.from.item.metric).put("rows",rows(entry.from)));
         return entry.was==null?into:into.put("was",new JSONArray(entry.was));
     }
     private static List<String> words(JSONArray from) throws JSONException { List<String> all=new ArrayList<>(); for(int i=0;i<from.length();i++) all.add(from.getString(i)); return all; }

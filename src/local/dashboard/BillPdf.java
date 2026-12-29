@@ -70,11 +70,17 @@ final class BillPdf {
     static Consumer<BillPdf> of(Materials.Sheet sheet,CobitStore store) { Map<String,String> profile=store.profile(); byte[] logo=store.logo(); Client client=sheet.clientId.isEmpty()?null:store.client(sheet.clientId); return pdf->pdf.need(sheet,client,store.materials,profile,logo); }
 
     static void write(Consumer<BillPdf> what,boolean plain,OutputStream out) throws IOException {
-        // Drawn twice, as only then is it known how many pages there are.
-        BillPdf count=new BillPdf(plain);
-        try { what.accept(count); } finally { count.document.close(); }
-        BillPdf pdf=new BillPdf(plain); pdf.pages=count.number;
+        // Drawn twice, as only then is it known how many pages there are, and whether the signature would stand alone.
+        BillPdf count=count(what,plain,0);
+        if(count.alone) for(int cut:count.ways) { BillPdf other=count(what,plain,cut); if(!other.alone) { count=other; break; } }
+        BillPdf pdf=new BillPdf(plain); pdf.pages=count.number; pdf.cut=count.cut;
         try { what.accept(pdf); pdf.document.writeTo(out); } finally { pdf.document.close(); }
+    }
+
+    private static BillPdf count(Consumer<BillPdf> what,boolean plain,int cut) {
+        BillPdf count=new BillPdf(plain); count.cut=cut;
+        try { what.accept(count); } finally { count.document.close(); }
+        return count;
     }
 
     /** Saves it in Downloads. Needs Android 10. */
@@ -232,8 +238,9 @@ final class BillPdf {
         at(layout(name,paint(10,false,INK),INNER/2,false),MARGIN+10,y); StaticLayout amount=layout(value,paint(10,false,INK),INNER/2-12,true); at(amount,MARGIN+INNER/2f+2,y); y+=amount.getHeight()+5;
     }
     private void sign(String name,String person) {
-        room(90); y+=20;
-        right("For "+(name.isEmpty()?"____________________":name),10); y+=34;
+        String firm="For "+(name.isEmpty()?"____________________":name); int one=layout("A",paint(9,false,GREY),INNER,true).getHeight();
+        closing(57+layout(firm,paint(10,true,INK),INNER,true).getHeight()+layout(person.isEmpty()?"A":person,paint(10,true,INK),INNER,true).getHeight()+(person.isEmpty()?0:one+1)); y+=20;
+        right(firm,10); y+=34;
         right(person.isEmpty()?"Authorised signatory":person,10);
         if(!person.isEmpty()) { y-=2; put(layout("Authorised signatory",paint(9,false,GREY),INNER,true)); }
     }
@@ -257,8 +264,7 @@ final class BillPdf {
         if(!terms.isEmpty()) {
             y+=12; section("Terms and Conditions","");
             for(int i=0;i<terms.size();i++) {
-                StaticLayout place=layout((i+1)+".",paint(9.5f,false,INK),20,false),words=layout(terms.get(i),paint(9.5f,false,INK),INNER-22,false);
-                room(words.getHeight()+5); at(place,MARGIN,y); at(words,MARGIN+22,y); y+=words.getHeight()+5;
+                point((i+1)+".",null,terms.get(i),layout(terms.get(i),paint(9.5f,false,INK),INNER-22,false).getHeight()+5,5);
             }
         }
         sign(name,profile.get("person"));
@@ -304,12 +310,12 @@ final class BillPdf {
             y+=14; section("Terms of Contract","");
             for(int i=0;i<contract.clauses.size();i++) {
                 Contract.Clause clause=contract.clauses.get(i);
-                StaticLayout place=layout((i+1)+".",paint(9.5f,true,INK),20,false),head=layout(clause.title,paint(9.5f,true,INK),INNER-22,false),words=layout(clause.text,paint(9.5f,false,INK),INNER-22,false);
+                StaticLayout head=layout(clause.title,paint(9.5f,true,INK),INNER-22,false),words=layout(clause.text,paint(9.5f,false,INK),INNER-22,false);
                 // The signatures do not stand on a page without any of the terms.
-                float tall=head.getHeight()+words.getHeight()+8; room(i==contract.clauses.size()-1 && tall+SIGNATURES<HEIGHT/2f?tall+SIGNATURES:tall); at(place,MARGIN,y); at(head,MARGIN+22,y); y+=head.getHeight()+1; at(words,MARGIN+22,y); y+=words.getHeight()+7;
+                float tall=head.getHeight()+words.getHeight()+8; point((i+1)+".",head,clause.text,i==contract.clauses.size()-1 && tall+SIGNATURES<HEIGHT/2f?tall+SIGNATURES:tall,7);
             }
         }
-        room(SIGNATURES); y+=8; text("Signed by both parties on the date above.",9.5f,false,INK); y+=8;
+        closing(SIGNATURES); y+=8; text("Signed by both parties on the date above.",9.5f,false,INK); y+=8;
         String person=profile.get("person"); int half=INNER/2-20; float top=y;
         String[][] parties={{"For the Client",client,"Signature, name and date"},{"For the Contractor",name.isEmpty()?person:name+(person.isEmpty()?"":"\n"+person),"Signature, name and date"},{"Witness 1","","Signature, name and address"},{"Witness 2","","Signature, name and address"}};
         for(int i=0;i<4;i++) {
@@ -348,7 +354,7 @@ final class BillPdf {
         put(words); y+=6;
     }
     private void section(String title,String detail) {
-        room(70);
+        if(ends(70,GOOD)) breakPage(); leads=true;
         StaticLayout words=layout(title,paint(12.5f,true,INK),INNER*2/3,false); at(words,MARGIN,y);
         if(!detail.isEmpty()) { StaticLayout more=layout(detail,paint(9,false,GREY),INNER/3,true); at(more,MARGIN+INNER*2/3f,y+words.getHeight()-more.getHeight()-1); }
         y+=words.getHeight()+6;
@@ -368,7 +374,7 @@ final class BillPdf {
         }
         tall+=12; fill(PANEL,MARGIN,y,INNER,tall);
         for(int c=0;c<2;c++) { float down=y+9; for(StaticLayout[] pair:words[c]) if(pair!=null) { at(pair[0],from[c],down); down+=pair[0].getHeight(); at(pair[1],from[c],down); down+=pair[1].getHeight()+6; } }
-        y+=tall+16;
+        y+=tall+16; places.clear(); leads=true;
     }
 
     private void fill(int color,float x,float top,float wide,float tall) {
@@ -387,7 +393,7 @@ final class BillPdf {
             tall=Math.max(tall,cells[i].getHeight());
         }
         tall=Math.min(tall+9,HEIGHT-2*MARGIN-80);
-        if(y+tall>HEIGHT-foot) { breakPage(); heading.run(); }
+        if(ends(tall,fill==HEAD?NEVER:GOOD)) { breakPage(); heading.run(); } leads=fill==HEAD || fill==PANEL;
         if(fill!=0) fill(fill,MARGIN,y,INNER,tall);
         float x=MARGIN;
         for(int i=0;i<values.length;i++) {
@@ -411,13 +417,13 @@ final class BillPdf {
         at(text,MARGIN,y);
         y+=text.getHeight()+3;
     }
-    private void room(float tall) { if(y+tall>HEIGHT-foot) breakPage(); }
+    private void room(float tall) { if(ends(tall,NEED)) breakPage(); leads=false; }
     private void breakPage() { document.finishPage(page); newPage(); }
 
     /** Every page has COBIT's logo at the foot and, unless it is for printed paper, its blue edge at the top; from the second on, the running title. */
     private void newPage() {
         page=document.startPage(new PdfDocument.PageInfo.Builder(WIDTH,HEIGHT,++number).create());
-        canvas=page.getCanvas(); y=plain?LETTERHEAD:MARGIN-4;
+        canvas=page.getCanvas(); y=plain?LETTERHEAD:MARGIN-4; places.clear(); leads=true;
         if(!plain) { Paint edge=new Paint(); edge.setColor(BLUE); canvas.drawRect(0,0,WIDTH,5,edge); }
         TextPaint small=paint(8,false,GREY);
         if(number>1) {
@@ -428,12 +434,52 @@ final class BillPdf {
             canvas.drawText(title,WIDTH-MARGIN-small.measureText(title),down,small);
             y=down+8; line(Tokens.GRAY_30); y+=16;
         }
+        top=y;
         float base=this.small==null?HEIGHT-24:HEIGHT-36,keep=y,end=WIDTH-MARGIN; y=HEIGHT-foot+10; line(Tokens.GRAY_20); y=keep;
         CobitBrand.LOGO.draw(canvas,MARGIN,base,13,INK,BLUE);
         canvas.drawText("Contractor Billing Tool",MARGIN+CobitBrand.LOGO.width(13)+8,base,small);
         if(this.small!=null) { end-=CodeMark.SMALL; CodeMark.draw(canvas,this.small,end,HEIGHT-foot+13,CodeMark.SMALL); end-=6; }
         String at="Page "+number+" of "+Math.max(pages,number);
         canvas.drawText(at,end-small.measureText(at),base,small);
+    }
+
+    /** Where a page may end: before a row, a term or a section, and in need before a line of text or the total. */
+    private static final int NEVER=0, NEED=1, GOOD=2, INSIDE=3;
+    /** Counts the places where a page may end. `cut` is the one where it has to, so that something goes along with the signature. */
+    private int steps,cut; private float top;
+    /** The places on this page so far, each with its kind. */
+    private final List<int[]> places=new ArrayList<>();
+    /** Whether the last thing drawn leads to the next: a title, a table's heading or the top of a page. */
+    private boolean leads;
+    /** Whether the signature stands on a page without anything it signs, and the places to end the page earlier, the best first. */
+    private boolean alone; private final List<Integer> ways=new ArrayList<>();
+
+    /** Whether the page ends here: what comes next does not fit, or is to go along with the signature. */
+    private boolean ends(float tall,int kind) {
+        steps++; if(steps==cut || y+tall>HEIGHT-foot && y>top) return true;
+        if(kind!=NEVER && (!leads || kind==INSIDE)) places.add(new int[]{steps,kind}); return false;
+    }
+    /** Before the signature: whether it still fits below what it signs. */
+    private void closing(float tall) {
+        if(y+tall<=HEIGHT-foot) return;
+        alone=true; List<int[]> good=new ArrayList<>(),need=new ArrayList<>(); for(int[] place:places) (place[1]==NEED?need:good).add(0,place);
+        // Two rows go along rather than one; of a long clause, its last lines.
+        if(good.size()>1 && good.get(0)[1]==GOOD && good.get(1)[1]==GOOD) java.util.Collections.swap(good,0,1);
+        for(int[] place:good) ways.add(place[0]); for(int[] place:need) ways.add(place[0]);
+        breakPage();
+    }
+    /** A numbered clause or term. One longer than a page runs on, and the last lines of a long one can go along with the signature. */
+    private void point(String number,StaticLayout head,String value,float need,float after) {
+        StaticLayout words=layout(value,paint(9.5f,false,INK),INNER-22,false);
+        if(ends(need,GOOD)) breakPage(); leads=false;
+        at(layout(number,paint(9.5f,head!=null,INK),20,false),MARGIN,y); if(head!=null) { at(head,MARGIN+22,y); y+=head.getHeight()+1; }
+        while(true) {
+            int lines=words.getLineCount(),last=lines>=8 && ends(0,INSIDE)?lines-4:lines,fit=0; while(fit<last && y+words.getLineBottom(fit)<=HEIGHT-foot) fit++; fit=Math.max(fit,1);
+            if(fit>=lines) break;
+            at(layout(value.substring(0,words.getLineStart(fit)).replaceAll("\\s+$",""),paint(9.5f,false,INK),INNER-22,false),MARGIN+22,y);
+            value=value.substring(words.getLineStart(fit)); breakPage(); words=layout(value,paint(9.5f,false,INK),INNER-22,false);
+        }
+        at(words,MARGIN+22,y); y+=words.getHeight()+after; leads=false;
     }
 
     private static StaticLayout layout(String value,TextPaint paint,int width,boolean right) {

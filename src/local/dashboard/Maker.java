@@ -10,7 +10,10 @@ import android.widget.LinearLayout;
 
 /** Who makes the apps, and the About page that is the same in each of them. */
 final class Maker {
-    static final String NAME="Holagundi Works", MAIL="office@hcworks.in", SITE="https://github.com/HolagundiWorks";
+    static final String NAME="Holagundi Works", MAIL="office@hcworks.in", PLACE="Made in Hosapete", SITE="https://github.com/HolagundiWorks";
+
+    /** The flag of India, as an emoji. Windows does not show it, so the PC page draws its own. */
+    private static final String FLAG="\uD83C\uDDEE\uD83C\uDDF3";
 
     private Maker() { }
 
@@ -26,7 +29,7 @@ final class Maker {
         LinearLayout body=new LinearLayout(activity); body.setOrientation(LinearLayout.VERTICAL); float dp=activity.getResources().getDisplayMetrics().density;
         ImageView mark=new ImageView(activity); mark.setImageDrawable(logo); mark.setContentDescription(app); LinearLayout.LayoutParams place=new LinearLayout.LayoutParams(-2,-2); place.setMargins(0,Math.round(4*dp),0,Math.round(12*dp)); body.addView(mark,place);
         body.addView(Popup.text(activity,motto,Type.HEADLINE,Md.ON_SURFACE)); body.addView(Popup.text(activity,"Version "+version(activity),Type.BODY,Md.ON_SURFACE_VARIANT));
-        body.addView(Popup.text(activity,"\nDeveloper",Type.CAPTION,Md.ON_SURFACE_VARIANT)); body.addView(Popup.text(activity,NAME+"\n"+MAIL,Type.TITLE,Md.ON_SURFACE));
+        body.addView(Popup.text(activity,"\nDeveloper",Type.CAPTION,Md.ON_SURFACE_VARIANT)); body.addView(Popup.text(activity,NAME+"\n"+MAIL+"\n"+PLACE+" "+FLAG,Type.TITLE,Md.ON_SURFACE));
         if(!sources.isEmpty()) body.addView(Popup.text(activity,"\n"+sources,Type.CAPTION,Md.ON_SURFACE_VARIANT));
         Popup.show(activity,"About",body,520,Popup.close("Close"),
             Popup.run("GitHub",Popup.TONAL,()->open(activity,new Intent(Intent.ACTION_VIEW,Uri.parse(home)),"There is no browser on this phone")),

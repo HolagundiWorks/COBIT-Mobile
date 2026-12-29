@@ -110,7 +110,7 @@ COBIT is open source under the [Apache License 2.0](LICENSE). See also [NOTICE](
 
 ## Developer
 
-Developed by Holagundi Works, [office@hcworks.in](mailto:office@hcworks.in). Source code: [github.com/HolagundiWorks](https://github.com/HolagundiWorks).
+Developed by Holagundi Works, [office@hcworks.in](mailto:office@hcworks.in). Made in Hosapete 🇮🇳. Source code: [github.com/HolagundiWorks](https://github.com/HolagundiWorks).
 
 ## Third-party assets
 

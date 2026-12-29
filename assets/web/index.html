@@ -118,7 +118,7 @@ textarea{display:block;width:100%;min-height:128px;padding:5px 8px;border:0;bord
 .fact strong.bad{color:var(--text-error)}
 .note.info{border-color:#4589ff66;border-left-color:var(--info)} .note.info>svg{fill:var(--info)}
 .head .state,.toolbar .year{width:auto} .tile .off{margin-left:auto} .tile .off input{width:96px;text-align:right;background-color:var(--field-2)} .tile .off+div{margin-left:0;min-width:200px}
-#about{font-size:11px;line-height:16px;color:var(--helper)} #about a{color:var(--link)}
+#about{font-size:11px;line-height:16px;color:var(--helper)} #about a{color:var(--link)} .flag svg{width:18px;height:12px;vertical-align:-2px;outline:1px solid var(--border-subtle)}
 .fact{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--border-subtle)}.fact span{color:var(--text-2)}.fact strong{font-weight:600;text-align:right}
 /* Tabs, line; a clause of a contract */
 .tabs{display:flex;border-bottom:1px solid var(--border-subtle);overflow:auto hidden} .tabs button{height:32px;padding:0 12px;border:0;border-bottom:2px solid transparent;background:none;color:var(--text-2);cursor:pointer;white-space:nowrap} .tabs button:hover{border-bottom-color:var(--border-strong);color:var(--text)} .tabs button[aria-selected=true]{border-bottom-color:var(--border-interactive);color:var(--text);font-weight:600}
@@ -329,9 +329,11 @@ const finder=hint=>{const input=el('input',{type:'text',placeholder:hint,'aria-l
   input.addEventListener('keydown',event=>{if(event.key==='Escape'&&input.value){input.value='';input.dispatchEvent(new Event('input'))}});
   return el('div',{class:'search'},icon('search'),input)};
 
+/** The flag of India. Windows has none among its emoji, so it is drawn; its colours are its own, not tokens. */
+const flag=()=>{const box=el('span',{class:'flag',role:'img','aria-label':'India'});box.innerHTML='<svg viewBox="0 0 36 24" aria-hidden="true"><path fill="#ff671f" d="M0 0h36v8H0z"/><path fill="#ffffff" d="M0 8h36v8H0z"/><path fill="#046a38" d="M0 16h36v8H0z"/><g fill="none" stroke="#06038d"><circle cx="18" cy="12" r="3.3" stroke-width=".55"/><path stroke-width=".18" d="M21.20 12.00L14.80 12.00M21.09 12.83L14.91 11.17M20.77 13.60L15.23 10.40M20.26 14.26L15.74 9.74M19.60 14.77L16.40 9.23M18.83 15.09L17.17 8.91M18.00 15.20L18.00 8.80M17.17 15.09L18.83 8.91M16.40 14.77L19.60 9.23M15.74 14.26L20.26 9.74M15.23 13.60L20.77 10.40M14.91 12.83L21.09 11.17"/></g><circle cx="18" cy="12" r=".65" fill="#06038d"/></svg>';return box};
 function shell(){
   document.getElementById('clients').replaceChildren(...(state?state.clients.map(one=>el('option',{value:one.fields.name})):[]));
-  document.getElementById('about').replaceChildren(...(state?['COBIT '+state.version+' \u00b7 Contractor Billing Tool \u00b7 Developed by ',el('a',{href:state.site,target:'_blank',rel:'noopener noreferrer'},state.developer),' \u00b7 ',el('a',{href:'mailto:'+state.mail},state.mail)]:[]));
+  document.getElementById('about').replaceChildren(...(state?['COBIT '+state.version+' \u00b7 Contractor Billing Tool \u00b7 Developed by ',el('a',{href:state.site,target:'_blank',rel:'noopener noreferrer'},state.developer),' \u00b7 ',el('a',{href:'mailto:'+state.mail},state.mail),' \u00b7 '+state.place+' ',flag()]:[]));
   document.getElementById('nav').replaceChildren(...(state?[['Projects','projects'],['Estimates','estimates'],['Agreements','contracts'],['RA bills','bills'],['Clients','clients'],['My rate lists','lists'],['Materials needed','materials'],['Company profile','profile']].map(([name,tab])=>
     el('button',{'aria-current':view.tab===tab?'page':null,onclick:()=>go({tab})},name)):[]));
 }

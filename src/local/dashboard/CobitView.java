@@ -589,18 +589,19 @@ final class CobitView extends LinearLayout {
 
     /** The things that are seldom needed, behind one button. Those that delete are red. */
     void menu(String title,String[] names,Runnable... actions) {
-        LinearLayout body=column(); Dialog[] open={null}; int tall=0;
+        LinearLayout body=column(); Dialog[] open={null};
         for(int i=0;i<names.length;i++) {
-            int at=i,line=names[i].indexOf('\n'),high=line<0?Md.TOUCH:Md.TOUCH+16; tall+=high+1; if(i>0) body.addView(rule(),new LayoutParams(-1,dp(1)));
+            int at=i,line=names[i].indexOf('\n'),high=line<0?Md.TOUCH:Md.TOUCH+16; if(i>0) body.addView(rule(),new LayoutParams(-1,dp(1)));
             TextView choice=action(names[i],names[i].startsWith("Delete")?Md.ERROR:Md.ON_SURFACE,()->{ open[0].dismiss(); actions[at].run(); });
-            choice.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); choice.setTextSize(Type.HEADER); choice.setPadding(dp(4),0,dp(4),0);
-            // What stands on a second line says more about the choice, in smaller words.
-            if(line>=0) { android.text.SpannableString two=new android.text.SpannableString(names[i]); two.setSpan(new android.text.style.AbsoluteSizeSpan(Math.round(Type.BODY),true),line,two.length(),0); two.setSpan(new android.text.style.ForegroundColorSpan(Md.ON_SURFACE_VARIANT),line,two.length(),0); choice.setSingleLine(false); choice.setMaxLines(2); choice.setText(two); }
-            body.addView(choice,new LayoutParams(-1,dp(high)));
+            choice.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); choice.setTextSize(Type.HEADER); choice.setPadding(dp(4),dp(line<0?0:4),dp(4),dp(line<0?0:4)); choice.setMinHeight(dp(high)); choice.setMinimumHeight(dp(high));
+            // What stands on a second line says more about the choice, in smaller words. Both follow the phone's font size, and the row grows with them.
+            if(line>=0) { android.text.SpannableString two=new android.text.SpannableString(names[i]); two.setSpan(new android.text.style.AbsoluteSizeSpan(Math.round(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,Type.CAPTION,getResources().getDisplayMetrics()))),line,two.length(),0); two.setSpan(new android.text.style.ForegroundColorSpan(Md.ON_SURFACE_VARIANT),line,two.length(),0); choice.setSingleLine(false); choice.setEllipsize(null); choice.setMaxLines(Integer.MAX_VALUE); choice.setText(two); }
+            body.addView(choice,new LayoutParams(-1,-2));
         }
         // More than the screen holds is scrolled, the last one in sight cut so that it shows there are others.
-        int most=getResources().getDisplayMetrics().heightPixels*2/3; LinearLayout shown=body;
-        if(dp(tall)>most) { shown=column(); shown.addView(plainScroll(body),new LayoutParams(-1,(most/dp(Md.TOUCH)-1)*dp(Md.TOUCH)+dp(28))); }
+        android.util.DisplayMetrics screen=getResources().getDisplayMetrics(); int most=screen.heightPixels*2/3; LinearLayout shown=body;
+        body.measure(MeasureSpec.makeMeasureSpec(Math.min(dp(400),screen.widthPixels-dp(32))-dp(32),MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+        if(body.getMeasuredHeight()>most) { shown=column(); shown.addView(plainScroll(body),new LayoutParams(-1,(most/dp(Md.TOUCH)-1)*dp(Md.TOUCH)+dp(28))); }
         open[0]=Popup.show(activity,title,shown,400,Popup.close("Close"));
     }
 

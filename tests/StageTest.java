@@ -128,6 +128,37 @@ public final class StageTest {
         // A measurement taken out in a correction copy is not carried.
         Cobit.Book copy=new Cobit.Book("c1",99); Cobit.correct(first,copy,1); all.add(copy); Cobit.unmeasure(copy,copy.entry("Basement"),copy.entry("Basement").rows.get(1).id); finish(copy,all); all.remove(again); Cobit.Book check=bill(deal,"6","2026-08-01",all); check.entry("Basement").estimate=false; is("4100.00",Cobit.sum(check.entry("Basement")).quantity); is(1,Cobit.carried(check.entry("Basement")).rows.size());
     }
+    private static Cobit.Book correct(Cobit.Book from,String id,int count,List<Cobit.Book> all) { Cobit.Book copy=new Cobit.Book(id,1000+count); Cobit.correct(from,copy,count); copy.imperial=true; all.add(copy); Cobit.subtract(copy,all); return copy; }
+    private static void resize(Cobit.Book copy,String floor,String length,String breadth) { Cobit.Entry entry=copy.entry(floor); entry.rows.get(0).cells=Cobit.typed(null,true,new String[]{"Slab","",length,breadth,""}); entry.rows.get(0).mark.change=Mark.CHANGED; entry.rows.get(0).mark.was=Cobit.typed(null,true,new String[]{"Slab","","1'","1'",""}); }
+    private static String area(Cobit.Book bill,List<Cobit.Book> all,String floor) { Cobit.subtract(bill,all); Cobit.Sum sum=Cobit.sum(bill.entry(floor)); return sum.quantity+" "+past(bill.entry(floor)).replaceFirst(": .*",""); }
+    /** A measurement corrected after a later bill was finalised: that bill copied the old area, which no longer counts. */
+    private static void corrected() {
+        Contract deal=contract(); String[] parts={"10","30","30","15","10","5"}; for(int i=0;i<6;i++) deal.stages.get(i).percent=new BigDecimal(parts[i]); List<Cobit.Book> all=new ArrayList<>(); Cobit.Book first=bill(deal,"1","2026-07-16",all); measure(first,"Basement","100'","42'"); tick(first,deal,"Basement",1); finish(first,all);
+        Cobit.Book second=bill(deal,"2","2026-08-20",all); tick(second,deal,"Basement",2); finish(second,all); is("4200.00",second.entry("Basement").last);
+        Cobit.Book end=bill(deal,"9","2026-12-01",all); Cobit.turn(end,"final"); is("4200.00 RA Bill 1 of 16 Jul 2026",area(end,all,"Basement")); Cobit.finish(end);
+        // A draft of a correction copy changes nothing yet.
+        Cobit.Book copy=correct(first,"c1",1,all); resize(copy,"Basement","100'","41'"); is("4200.00 RA Bill 1 of 16 Jul 2026",area(end,all,"Basement"));
+        finish(copy,all); is("4100.00 RA Bill 1-C1 of 16 Jul 2026",area(end,all,"Basement")); is(1,Cobit.carried(end.entry("Basement")).rows.size());
+        // 95% of 49,20,000, less the 60% of 48,00,000 that was billed.
+        is("17,94,000.00",Cobit.money(Cobit.sum(end.entry("Basement")).amount)); is("4200.00 14,40,000.00",second.entry("Basement").last+" "+total(second));
+        // The latest of several correction copies counts.
+        Cobit.Book more=correct(first,"c2",2,all); resize(more,"Basement","100'","40'"); finish(more,all); is("4000.00 RA Bill 1-C2 of 16 Jul 2026",area(end,all,"Basement")); all.remove(more); is("4100.00 RA Bill 1-C1 of 16 Jul 2026",area(end,all,"Basement"));
+        // What a later bill measured itself still wins.
+        Cobit.Book third=bill(deal,"3","2026-09-20",all); measure(third,"Basement","100'","43'"); finish(third,all); is("4300.00 RA Bill 3 of 20 Sep 2026",area(end,all,"Basement")); all.remove(third);
+        // All of it taken out: the item goes by the agreement again, not by the copied area.
+        Cobit.Book none=correct(first,"c3",3,all); Cobit.unmeasure(none,none.entry("Basement"),none.entry("Basement").rows.get(0).id); finish(none,all); is("4000.00 none",area(end,all,"Basement")); is("by the agreement, not measured yet",Cobit.basis(end.entry("Basement"))); all.remove(none);
+        // The bill that measured it is gone, or is dated later now: the copied area is all there is, with its measurements.
+        all.remove(first); all.remove(copy); is("4200.00 RA Bill 1 of 16 Jul 2026",area(end,all,"Basement")); all.add(first); first.date="2027-01-01"; is("4200.00 RA Bill 1 of 16 Jul 2026",area(end,all,"Basement")); first.date="2026-07-16";
+        // Its area stands beside an older measurement too, as it was the later one.
+        Cobit.Book early=bill(deal,"0","2026-07-01",all); measure(early,"Basement","100'","39'"); finish(early,all); all.remove(first); is("4200.00 RA Bill 1 of 16 Jul 2026",area(end,all,"Basement")); all.remove(early);
+        // A bill set back to draft, measured otherwise and finalised again counts as it is now.
+        all.add(first); String[] kept=first.entry("Basement").rows.get(0).cells; measure(first,"Basement","100'","40'6\""); is("4050.00 RA Bill 1 of 16 Jul 2026",area(end,all,"Basement")); first.entry("Basement").rows.get(0).cells=kept;
+        // Finalised before the measurements were kept: the area as it was measured counts where there is one, else the copied one.
+        second.entry("Basement").from=null; second.entry("Basement").in=""; all.add(copy); is("4100.00 RA Bill 1-C1 of 16 Jul 2026",area(end,all,"Basement")); all.remove(copy); all.remove(first); is("4200.00 none",area(end,all,"Basement"));
+        // The final bill was finalised before the correction: it stays, and the retention settles the difference.
+        all.add(first); Cobit.subtract(end,all); end.status="final"; String stood=total(end); is("4200.00",Cobit.sum(end.entry("Basement")).quantity); all.add(copy); is(stood,total(end));
+        Cobit.Book last=bill(deal,"10","2027-12-01",all); Cobit.complete(last,stage(deal,5),Arrays.asList("Basement")); is("4100.00 RA Bill 1-C1 of 16 Jul 2026",area(last,all,"Basement")); is("5% 2,46,000.00, settled −1,14,000.00",claims(last.entry("Basement")));
+    }
     private static void changes() {
         // A discount goes off the whole bill, and extra work stands beside the stages.
         Contract deal=contract(); deal.discount=new BigDecimal("2"); List<Cobit.Book> all=new ArrayList<>(); Cobit.Book first=bill(deal,"1","2026-07-16",all); tick(first,deal,"Basement",2); is("14,11,200.00",total(first)); is("4704000.00",deal.worth(deal.lines.get(0)));
@@ -146,5 +177,5 @@ public final class StageTest {
         Contract open=contract(); open.lines.get(0).quantity=null; List<Cobit.Book> apart=new ArrayList<>(); Cobit.Book bill=bill(open,"1","2026-07-16",apart); is(0,Cobit.total(bill).open); tick(bill,open,"Basement",4); is(1,Cobit.total(bill).open); measure(bill,"Basement","10'","10'"); is("12,000.00",total(bill)); is(null,open.worth(open.lines.get(0)));
     }
 
-    public static void main(String[] args) { schedule(); bills(); phases(); usual(); sheets(); changes(); System.out.println("StageTest: "+checks+" checks passed"); }
+    public static void main(String[] args) { schedule(); bills(); phases(); usual(); sheets(); corrected(); changes(); System.out.println("StageTest: "+checks+" checks passed"); }
 }

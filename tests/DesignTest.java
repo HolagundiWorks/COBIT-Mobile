@@ -34,6 +34,7 @@ public final class DesignTest {
             find(file,"0x[0-9a-fA-F]{8}\\b(?!L)","a colour that is not a token",".*(?:& ?0x|0x[0-9a-f]+ ?&|>>>|hash|serial).*");
             find(file,"[\"']#[0-9a-fA-F]{6}\\b","a colour that is not a token",null);
             find(file,"setTextSize\\((?:android\\.util\\.TypedValue\\.COMPLEX_UNIT_SP,)?[0-9]+f?\\)","a type size that is not in the scale",null);
+            find(file,"AbsoluteSizeSpan\\(.*,true\\)","a size that does not follow the phone's font size",null);
             find(file,"setCornerRadius\\(dp\\([1-9]","a corner that is not in the shape scale",null);
         }
         // The same numbers in every one of the apps.

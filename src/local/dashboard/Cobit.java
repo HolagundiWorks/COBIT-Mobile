@@ -74,7 +74,7 @@ final class Cobit {
         final List<Stage> plan=new ArrayList<>(); final java.util.Set<String> due=new java.util.LinkedHashSet<>(); java.util.Set<String> was; BigDecimal agreed;
         /** What earlier bills of the agreement have billed: the stages with their percentages, the amount, and the quantity last measured. */
         final java.util.Map<String,BigDecimal> done=new LinkedHashMap<>(); BigDecimal paid=BigDecimal.ZERO,last;
-        /** The measurements `last` is the total of, with their item as that bill had it, and which bill that is. Null in bills finalised before these were kept. */ Entry from; String in="";
+        /** The measurements `last` is the total of, with their item as that bill had it, and which bill that is. Null in bills finalised before these were kept. */ Entry from; String in="",/** The id of the bill it was measured in, that of the original if it was corrected since. */ origin="";
         /** It goes by the quantity of the agreement, whatever is measured, as running bills do until the final one. */ boolean estimate;
         /** The stages that any other bill has, and which one. */ final java.util.Map<String,String> taken=new LinkedHashMap<>();
         Entry(Item item) { this.item=item; }
@@ -171,10 +171,10 @@ final class Cobit {
     static List<Row> sheet(Book book) { List<Row> all=new ArrayList<>(); for(Entry entry:book.entries) { for(Row row:entry.rows) if(!row.mark.gone()) all.add(row); Entry past=shown(entry)?carried(entry):null; if(past!=null) all.addAll(past.rows); } return all; }
     /** The measurements of an earlier bill that this one bills the item by; null if it has its own, or goes by the agreement. */
     static Entry carried(Entry entry) { return entry.staged() && !entry.estimate && entry.from!=null && entry.last!=null && !sum(entry).taken?entry.from:null; }
-    private static void carry(Entry here,Entry billed,Book bill) {
+    private static void carry(Entry here,Entry billed,Book bill,String origin) {
         Entry from=new Entry(billed.item.copy()); from.item.exact=billed.item.exact; from.item.metric=billed.item.metric; BillCode by=bill.taken.isEmpty()?null:BillCode.read(bill.taken); String arto=by!=null && by.get("Sheet").equals(digest(bill))?BillCode.device("ARTO",by.get("Taken"),by.phone):"";
         for(Row row:billed.rows) if(!row.mark.gone()) { Row same=new Row(row.id,row.cells.clone()); same.mark=row.mark.plain(); if(same.mark.phone().isEmpty()) same.mark.by=arto; from.rows.add(same); }
-        here.from=from; here.in=dated(bill);
+        here.from=from; here.in=dated(bill); here.origin=origin;
     }
     /** What its QR code says, after the name of the app. */
     static String codeTitle(Book book) { return label(book)+(locked(book)?"":", "+status(book.status)[1]); }
@@ -375,7 +375,7 @@ final class Cobit {
      * earlier date, or made earlier on the same day. The latest finalised correction copy of one stands in its place.
      */
     static void subtract(Book book,List<Book> all) {
-        book.earlier.clear(); book.waiting.clear(); book.ended=false; for(Entry entry:book.entries) { entry.before=null; entry.clash=false; entry.done.clear(); entry.paid=BigDecimal.ZERO; entry.last=null; entry.from=null; entry.in=""; entry.taken.clear(); entry.estimate=entry.staged() && entry.agreed!=null && book.kind.equals("running"); }
+        book.earlier.clear(); book.waiting.clear(); book.ended=false; for(Entry entry:book.entries) { entry.before=null; entry.clash=false; entry.done.clear(); entry.paid=BigDecimal.ZERO; entry.last=null; entry.from=null; entry.in=""; entry.origin=""; entry.taken.clear(); entry.estimate=entry.staged() && entry.agreed!=null && book.kind.equals("running"); }
         // A correction copy stands where its original does.
         Book place=book; if(correction(book)) for(Book other:all) if(!correction(other) && corrects(book,other)) place=other;
         if(!book.deal.isEmpty()) for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && !correction(other) && !estimate(other) && sameWork(other,book)) {
@@ -384,9 +384,11 @@ final class Cobit {
         if(!book.net || !follows(book)) return;
         List<Book> before=new ArrayList<>(); for(Book other:all) if(!other.id.equals(book.id) && !other.id.equals(place.id) && (other.kind.equals("running") || !book.deal.isEmpty() && other.kind.equals(FINAL)) && other.office.isEmpty() && !correction(other) && sameWork(other,book) && earlier(other,place)) before.add(other);
         before.sort((a,b)->a.date.equals(b.date)?Long.compare(a.created,b.created):a.date.compareTo(b.date));
+        // The bills that count, and the items any of them measured itself.
+        java.util.Set<String> counted=new java.util.HashSet<>(),live=new java.util.HashSet<>();
         for(Book other:before) {
             if(!locked(other)) { book.waiting.add(dated(other)); continue; }
-            Book counts=counting(other,book,all);
+            Book counts=counting(other,book,all); counted.add(other.id); for(Book one:new Book[]{other,counts}) for(Entry entry:one.entries) if(!entry.rows.isEmpty()) live.add(entry.item.key);
             // From the final bill on, the quantity measured at site counts.
             if(!book.deal.isEmpty() && counts.kind.equals(FINAL)) book.ended=true; if(book.ended) for(Entry entry:book.entries) entry.estimate=false;
             book.earlier.add(dated(counts));
@@ -396,7 +398,9 @@ final class Cobit {
                 if(billed.staged()) {
                     if(here==null || !here.staged()) continue;
                     for(String id:billed.due) { Stage stage=Stage.of(billed.plan,id); if(stage!=null) here.done.put(id,stage.percent); }
-                    here.paid=here.paid.add(sum.amount); if(sum.taken || billed.last!=null) here.last=sum.measured; if(sum.taken) carry(here,billed,counts);
+                    here.paid=here.paid.add(sum.amount); if(sum.taken) { here.last=sum.measured; carry(here,billed,counts,other.id); }
+                    // It copied an area measured before it. While the bill of that counts, its measurement does as it is now, corrected or not; the copy is for when that bill is gone.
+                    else if(billed.last!=null && !(billed.origin.isEmpty()?live.contains(billed.item.key):counted.contains(billed.origin))) { here.last=sum.measured; here.from=billed.from; here.in=billed.in; here.origin=billed.origin; }
                     // Never beside a quantity they do not add up to.
                     if(here.from!=null && sum(here.from).measured.compareTo(here.last)!=0) { here.from=null; here.in=""; } continue;
                 }
